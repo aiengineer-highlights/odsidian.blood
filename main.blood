@@ -1607,7 +1607,7 @@ pub fn main() -> u8 {
                         close: .Close,
                     },
                     theme: if (s.dark_theme) { .Dark } else { .Light },
-                    capacity: 1024u64,
+                    capacity: 2048u64,
                 })
             },
             { _w, s, mut v => draw(s, mut v) },
