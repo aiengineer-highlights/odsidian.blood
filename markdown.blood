@@ -9,14 +9,31 @@ pub enum MdBlock {
     Heading { level: u64, text: str }
     Paragraph { text: str, links: Vec<str> }
     Code { info: str, text: str }
-    ListItem { ordered: bool, text: str }
+    ListItem { ordered: bool, checked: Option<bool>, text: str }
     Quote { text: str }
+    Table { text: str }
     Rule
 }
 
 fn slice_to_str(bytes: [u8], span: md.Span) -> str {
     let raw = span.slice(bytes)
     std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "[invalid utf-8]" }
+}
+
+pub fn normalize_wikilink(raw: str) -> str {
+    let inner = raw.trim()
+    let no_alias = if (inner.find("|") catch { std.NotFound => std.u64.MAX }) < inner.len() {
+        let pipe = inner.find("|") catch { std.NotFound => inner.len() }
+        inner[0..pipe].trim()
+    } else {
+        inner
+    }
+    if (no_alias.find("#") catch { std.NotFound => std.u64.MAX }) < no_alias.len() {
+        let hash = no_alias.find("#") catch { std.NotFound => no_alias.len() }
+        no_alias[0..hash].trim()
+    } else {
+        no_alias
+    }
 }
 
 pub fn extract_wikilinks(src: str) -> Vec<str> {
@@ -39,13 +56,7 @@ pub fn extract_wikilinks(src: str) -> Vec<str> {
                 j += 1
             }
             if end_pos is .Some(close_ix) {
-                let inner = src[start..close_ix].trim()
-                let target = if (inner.find("|") catch { std.NotFound => std.u64.MAX }) < inner.len() {
-                    let pipe = inner.find("|") catch { std.NotFound => inner.len() }
-                    inner[0..pipe].trim()
-                } else {
-                    inner
-                }
+                let target = normalize_wikilink(src[start..close_ix])
                 if (!target.is_empty() && !out.contains(target)) {
                     out.push(target.clone())
                 }
@@ -96,6 +107,7 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
     let in_quote: u64 = 0
     let list_ordered = false
     let in_list = false
+    let task_state: Option<bool> = .None
     md.parse_events(src, md.Flavor.Gfm) { batch, _inlines =>
         for ev in batch.events {
             match ev {
@@ -103,15 +115,26 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
                 md.Block.EndQuote { count } => {
                     if (in_quote >= count) { in_quote -= count } else { in_quote = 0 }
                 }
-                md.Block.Item { kind, .. } => {
+                md.Block.Item { kind, task, .. } => {
                     in_list = true
                     list_ordered = match kind {
                         md.ListKind.Ordered => true,
                         md.ListKind.Bullet => false,
                     }
+                    task_state = match task {
+                        md.TaskState.Unchecked => .Some(false),
+                        md.TaskState.Checked => .Some(true),
+                        md.TaskState.None => .None,
+                    }
                 }
-                md.Block.EndItem => { in_list = false }
-                md.Block.EndList { .. } => { in_list = false }
+                md.Block.EndItem => {
+                    in_list = false
+                    task_state = .None
+                }
+                md.Block.EndList { .. } => {
+                    in_list = false
+                    task_state = .None
+                }
                 md.Block.Heading { level, text } => {
                     let t = slice_to_str(batch.text, text).trim()
                     if (!t.is_empty()) {
@@ -124,7 +147,7 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
                         if (in_quote > 0) {
                             blocks.push(MdBlock.Quote { text: t.clone() })
                         } else if (in_list) {
-                            blocks.push(MdBlock.ListItem { ordered: list_ordered, text: t.clone() })
+                            blocks.push(MdBlock.ListItem { ordered: list_ordered, checked: task_state, text: t.clone() })
                         } else {
                             let links = extract_wikilinks(t)
                             blocks.push(MdBlock.Paragraph { text: t.clone(), links: move links })
@@ -140,7 +163,7 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
                 md.Block.Table { text, .. } => {
                     let t = slice_to_str(batch.text, text).trim()
                     if (!t.is_empty()) {
-                        blocks.push(MdBlock.Code { info: "table", text: t.clone() })
+                        blocks.push(MdBlock.Table { text: t.clone() })
                     }
                 }
                 md.Block.Raw { text } => {
@@ -153,6 +176,38 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
         }
     }
     blocks
+}
+
+pub struct NoteProperty {
+    key: str
+    value: str
+}
+
+pub fn extract_properties(src: str) -> Vec<NoteProperty> {
+    let out: Vec<NoteProperty> = []
+    if (!src.starts_with("---\n") && !src.starts_with("---\r\n")) {
+        return out
+    }
+    let lines = src.lines()
+    let i: u64 = 1
+    while (i < lines.len()) {
+        let line = lines[i].trim()
+        if (line == "---") {
+            break
+        }
+        if (!line.is_empty()) {
+            let colon = line.find(":") catch { std.NotFound => std.u64.MAX }
+            if (colon < line.len()) {
+                let k = line[0..colon].trim()
+                let v = line[(colon + 1)..line.len()].trim()
+                if (!k.is_empty()) {
+                    out.push(NoteProperty { key: k.clone(), value: v.clone() })
+                }
+            }
+        }
+        i += 1
+    }
+    out
 }
 
 pub fn extract_headings(src: str) -> Vec<MdHeading> {

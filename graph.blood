@@ -1,0 +1,112 @@
+namespace obsidian
+
+// Custom red Obsidian-style faceted gem drawn directly in Blood via ui.canvas.Ctx
+pub fn draw_gem_logo(mut c: ui.canvas.Ctx) {
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let top = ui.canvas.Pt { x: w * 0.50, y: h * 0.08 }
+    let ul = ui.canvas.Pt { x: w * 0.18, y: h * 0.34 }
+    let ur = ui.canvas.Pt { x: w * 0.82, y: h * 0.34 }
+    let mid = ui.canvas.Pt { x: w * 0.52, y: h * 0.52 }
+    let ll = ui.canvas.Pt { x: w * 0.22, y: h * 0.72 }
+    let lr = ui.canvas.Pt { x: w * 0.78, y: h * 0.72 }
+    let bot = ui.canvas.Pt { x: w * 0.50, y: h * 0.94 }
+
+    // Top-left bright facet
+    c.tri_solid(top, ul, mid, accent_red_bright(), 0u32)
+    // Top-right main red facet
+    c.tri_solid(top, ur, mid, accent_red(), 0u32)
+    // Left side mid facet
+    c.tri_solid(ul, ll, mid, accent_red_mid(), 0u32)
+    // Right side deep facet
+    c.tri_solid(ur, lr, mid, accent_red_dark(), 0u32)
+    // Bottom-left facet
+    c.tri_solid(ll, bot, mid, accent_red(), 0u32)
+    // Bottom-right shadow facet
+    c.tri_solid(lr, bot, mid, accent_red_dark(), 0u32)
+}
+
+@derive(Copy)
+pub struct GraphPos {
+    x: f32
+    y: f32
+}
+
+fn sin_f64(x_in: f64) -> f64 {
+    let pi2 = 6.283185307179586
+    let x = x_in
+    while (x > 3.141592653589793) { x -= pi2 }
+    while (x < -3.141592653589793) { x += pi2 }
+    let x2 = x * x
+    let x3 = x * x2
+    let x5 = x3 * x2
+    let x7 = x5 * x2
+    x - x3 / 6.0 + x5 / 120.0 - x7 / 5040.0
+}
+
+fn cos_f64(x_in: f64) -> f64 {
+    sin_f64(x_in + 1.5707963267948966)
+}
+
+pub fn node_position(ix: u64, total: u64, w: f32, h: f32) -> GraphPos {
+    if (total <= 1) {
+        return GraphPos { x: w * 0.5, y: h * 0.5 }
+    }
+    let cx = w * 0.5
+    let cy = h * 0.5
+    let rx = w * 0.34
+    let ry = h * 0.34
+    let angle = (ix.to_f64() / total.to_f64()) * 6.283185307179586 - 1.5707963267948966
+    let px = cx + (cos_f64(angle) * rx.to_f64()).to_f32()
+    let py = cy + (sin_f64(angle) * ry.to_f64()).to_f32()
+    GraphPos { x: px, y: py }
+}
+
+pub fn draw_graph_canvas(mut c: ui.canvas.Ctx, notes: [Note], active_ix: u64) {
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let total = notes.len()
+    if (total == 0) { return }
+
+    let edge_st = ui.canvas.StrokeStyle {
+        width: 1.5,
+        ink: border_30(),
+    }
+    let active_edge_st = ui.canvas.StrokeStyle {
+        width: 2.2,
+        ink: accent_red(),
+    }
+
+    // Draw edges
+    for i in 0..total {
+        let p1 = node_position(i, total, w, h)
+        for link in notes[i].links {
+            if find_note_index(notes, link) is .Some(j) {
+                let p2 = node_position(j, total, w, h)
+                let st = if (i == active_ix || j == active_ix) { active_edge_st } else { edge_st }
+                c.line(ui.canvas.Pt { x: p1.x, y: p1.y }, ui.canvas.Pt { x: p2.x, y: p2.y }, st)
+            }
+        }
+    }
+
+    // Draw nodes
+    for i in 0..total {
+        let p = node_position(i, total, w, h)
+        let is_active = i == active_ix
+        let r: f32 = if (is_active) { 14.0 } else { 9.0 }
+        let ring_ink = if (is_active) { accent_red_bright() } else { accent_red_mid() }
+        let fill_ink = if (is_active) { accent_red() } else { bg_base_25() }
+
+        // Diamond/circle hub fill
+        let top = ui.canvas.Pt { x: p.x, y: p.y - r }
+        let right = ui.canvas.Pt { x: p.x + r, y: p.y }
+        let bot = ui.canvas.Pt { x: p.x, y: p.y + r }
+        let left = ui.canvas.Pt { x: p.x - r, y: p.y }
+        c.tri_solid(top, right, bot, fill_ink, 0u32)
+        c.tri_solid(top, bot, left, fill_ink, 0u32)
+        c.ring(ui.canvas.Pt { x: p.x, y: p.y }, r, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 2.0,
+            ink: ring_ink,
+        })
+    }
+}
