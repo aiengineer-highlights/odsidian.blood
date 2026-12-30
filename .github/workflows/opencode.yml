@@ -20,9 +20,10 @@ permissions:
 jobs:
   opencode:
     if: >-
-      github.event_name != 'issue_comment' ||
+      (github.event_name != 'issue_comment' ||
       contains(github.event.comment.body, '/oc') ||
-      contains(github.event.comment.body, '/opencode')
+      contains(github.event.comment.body, '/opencode')) &&
+      github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -42,13 +43,26 @@ jobs:
         id: run_opencode
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          DISPATCH_PROMPT: ${{ inputs.prompt }}
         run: |
           if [ "${{ github.event_name }}" = "issue_comment" ]; then
-            PROMPT="${{ github.event.comment.body }}"
+            PROMPT="GitHub Issue: ${ISSUE_TITLE}
+          Issue Description:
+          ${ISSUE_BODY}
+
+          User Comment:
+          ${COMMENT_BODY}
+
+          Fulfill the request from the issue and user comment directly against this repository."
           elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            PROMPT="Review pull request #${{ github.event.pull_request.number }} (${{ github.event.pull_request.title }}) for correctness and summarize any issues."
+            PROMPT="Review pull request #${PR_NUMBER} (${PR_TITLE}) for correctness and summarize any issues."
           else
-            PROMPT="${{ inputs.prompt }}"
+            PROMPT="${DISPATCH_PROMPT}"
           fi
           opencode run --standalone --auto --archived --model nvidia/nvidia/nemotron-3.5-lightning-30b-a3b "$PROMPT" | tee opencode_output.txt
 
