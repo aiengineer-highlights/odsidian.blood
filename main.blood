@@ -1603,11 +1603,11 @@ pub fn main() -> u8 {
                     kind: ui.app.WindowKind.Standard {
                         initial_size: ui.Size { w: 1360.0, h: 860.0 },
                         min: .Some(ui.Size { w: 720.0, h: 480.0 }),
-                        toolbar: .Unified { sidebar_w: if (s.show_left) { s.left_w + 44.0 } else { 44.0 } },
+                        toolbar: .None,
                         close: .Close,
                     },
                     theme: if (s.dark_theme) { .Dark } else { .Light },
-                    capacity: 4096u64,
+                    capacity: 1024u64,
                 })
             },
             { _w, s, mut v => draw(s, mut v) },
