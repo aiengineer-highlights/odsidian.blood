@@ -1,0 +1,61 @@
+name: OpenCode Agent
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [opened, synchronize]
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Prompt for OpenCode"
+        required: false
+        default: "Summarize this repository structure and check for any issues."
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  opencode:
+    if: >-
+      github.event_name != 'issue_comment' ||
+      contains(github.event.comment.body, '/oc') ||
+      contains(github.event.comment.body, '/opencode')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install OpenCode CLI
+        run: npm install --global @opencode/cli
+
+      - name: Run OpenCode
+        id: run_opencode
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "issue_comment" ]; then
+            PROMPT="${{ github.event.comment.body }}"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            PROMPT="Review pull request #${{ github.event.pull_request.number }} (${{ github.event.pull_request.title }}) for correctness and summarize any issues."
+          else
+            PROMPT="${{ inputs.prompt }}"
+          fi
+          opencode run --standalone --auto --archived --model nvidia/nvidia/nemotron-3.5-lightning-30b-a3b "$PROMPT" | tee opencode_output.txt
+
+      - name: Comment result on issue/PR
+        if: github.event_name == 'issue_comment' || github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NUMBER="${{ github.event.issue.number || github.event.pull_request.number }}"
+          gh issue comment "$NUMBER" --body-file opencode_output.txt || gh pr comment "$NUMBER" --body-file opencode_output.txt
