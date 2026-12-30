@@ -1,0 +1,16 @@
+namespace obsidian
+
+// Obsidian v1.14.5 .theme-dark tokens (from obsidian.asar/app.css)
+pub fn bg_base_00() -> ui.Color { ui.Color.from_rgb(0x1C1C1C, 1.0) }
+pub fn bg_base_05() -> ui.Color { ui.Color.from_rgb(0x212121, 1.0) }
+pub fn bg_base_10() -> ui.Color { ui.Color.from_rgb(0x232323, 1.0) }
+pub fn bg_base_20() -> ui.Color { ui.Color.from_rgb(0x282828, 1.0) }
+pub fn bg_base_25() -> ui.Color { ui.Color.from_rgb(0x2E2E2E, 1.0) }
+pub fn border_30() -> ui.Color { ui.Color.from_rgb(0x333333, 1.0) }
+pub fn text_muted() -> ui.Color { ui.Color.from_rgb(0x999999, 1.0) }
+pub fn text_soft() -> ui.Color { ui.Color.from_rgb(0xB3B3B3, 1.0) }
+pub fn text_primary() -> ui.Color { ui.Color.from_rgb(0xDADADA, 1.0) }
+pub fn accent_purple() -> ui.Color { ui.Color.from_rgb(0xFB464C, 1.0) }
+pub fn accent_purple_bg() -> ui.Color { ui.Color.from_rgb(0x4A1D21, 1.0) }
+pub fn accent_green() -> ui.Color { ui.Color.from_rgb(0x44CF6E, 1.0) }
+pub fn accent_red() -> ui.Color { ui.Color.from_rgb(0xFB464C, 1.0) }

@@ -1,0 +1,144 @@
+namespace obsidian
+
+pub struct Note {
+    name: str
+    path: str
+    content: str
+    links: Vec<str>
+    tags: Vec<str>
+    headings: Vec<MdHeading>
+}
+
+pub fn note_from_content(name: str, path: str, content: str) -> Note {
+    let links = extract_wikilinks(content)
+    let tags = extract_tags(content)
+    let headings = extract_headings(content)
+    Note {
+        name: name.clone(),
+        path: path.clone(),
+        content: content.clone(),
+        links: move links,
+        tags: move tags,
+        headings: move headings,
+    }
+}
+
+pub fn strip_md_ext(filename: str) -> str {
+    if (filename.ends_with(".md")) {
+        let end = filename.len() - 3
+        filename[0..end].clone()
+    } else {
+        filename.clone()
+    }
+}
+
+pub fn ensure_starter_vault(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (!std.sys.Fs.exists(dir)?) {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let entries = std.sys.Fs.list(dir)?
+    let has_md = for e in entries {
+        if (!e.hidden && e.name.ends_with(".md")) {
+            break true
+        }
+    } else {
+        false
+    }
+    if (!has_md) {
+        let welcome = "# Welcome to Obsidian (Blood)\n\nThis is a native desktop rebuild of **Obsidian** written in [[Blood]].\n\n## Core Features\n- Local-first Markdown vault in `$dir`\n- Instant `[[wikilinks]]` and automatic [[Backlinks]]\n- Split **Edit**, **Split**, and **Read** modes\n- Live **Outline** and **Tags** inspector\n\n#obsidian #blood #welcome\n"
+        let arch = "# Blood\n\nBuilt with `pkg/ui`, `pkg/md`, and `std.sys.Fs` in Blood `0.0.28`.\n\n> Zero Electron, zero Chromium, native GPU rendering.\n\nSee [[Welcome]] and [[Backlinks]].\n\n#blood #architecture\n"
+        let backlinks_doc = "# Backlinks\n\nBacklinks automatically index every `[[wikilink]]` across your vault.\n\nTry editing [[Welcome]] or creating a new note from the sidebar!\n\n#obsidian #graph\n"
+        std.sys.write_text(std.path.join(dir, "Welcome.md"), welcome)?
+        std.sys.write_text(std.path.join(dir, "Blood.md"), arch)?
+        std.sys.write_text(std.path.join(dir, "Backlinks.md"), backlinks_doc)?
+    }
+}
+
+pub fn load_vault(dir: str) -> Vec<Note> needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_starter_vault(dir)?
+    let entries = std.sys.Fs.list(dir)?
+    let names: Vec<str> = []
+    for e in entries {
+        if (!e.hidden && e.kind == std.sys.FileKind.File && e.name.ends_with(".md")) {
+            names.push(e.name.clone())
+        }
+    }
+    names.sort()
+    let notes: Vec<Note> = []
+    for fname in names {
+        let full = std.path.join(dir, fname)
+        let text = std.sys.Fs.read_text(full) catch {
+            std.sys.IoError { .. } => "<!-- Unable to read note -->",
+            std.Malformed { .. } => "<!-- Invalid UTF-8 in note -->",
+        }
+        let title = strip_md_ext(fname)
+        notes.push(note_from_content(title, full, text))
+    }
+    notes
+}
+
+pub fn save_note(note: Note) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(note.path, note.content)?
+}
+
+pub fn create_note(dir: str, raw_title: str) -> Note needs { std.sys.Fs } fails { std.sys.IoError } {
+    let clean = strip_md_ext(raw_title.trim())
+    let title = if (clean.is_empty()) { "Untitled" } else { clean }
+    let fname = "$title.md"
+    let full = std.path.join(dir, fname)
+    let initial = "# $title\n\n"
+    if (!std.sys.Fs.exists(full)?) {
+        std.sys.write_text(full, initial)?
+    }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => initial.clone(),
+        std.Malformed { .. } => initial.clone(),
+    }
+    note_from_content(title, full, text)
+}
+
+pub fn find_note_index(notes: [Note], name: str) -> Option<u64> {
+    for i in 0..notes.len() {
+        if (notes[i].name == name) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn backlinks_for(notes: [Note], target_name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in notes {
+        if (n.name != target_name && n.links.contains(target_name)) {
+            out.push(n.name.clone())
+        }
+    }
+    out
+}
+
+pub fn filter_note_indices(notes: [Note], query: str) -> Vec<u64> {
+    let q = query.trim()
+    let out: Vec<u64> = []
+    for i in 0..notes.len() {
+        if (q.is_empty() || notes[i].name.contains(q) || notes[i].content.contains(q)) {
+            out.push(i)
+        }
+    }
+    out
+}
+
+pub fn count_words(src: str) -> u64 {
+    let words: u64 = 0
+    let in_word = false
+    for i in 0..src.len() {
+        let b = src.byte(i)
+        let is_ws = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+        if (is_ws) {
+            in_word = false
+        } else if (!in_word) {
+            words += 1
+            in_word = true
+        }
+    }
+    words
+}

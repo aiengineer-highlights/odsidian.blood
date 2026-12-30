@@ -1,0 +1,167 @@
+namespace obsidian
+
+pub struct MdHeading {
+    level: u64
+    text: str
+}
+
+pub enum MdBlock {
+    Heading { level: u64, text: str }
+    Paragraph { text: str, links: Vec<str> }
+    Code { info: str, text: str }
+    ListItem { ordered: bool, text: str }
+    Quote { text: str }
+    Rule
+}
+
+fn slice_to_str(bytes: [u8], span: md.Span) -> str {
+    let raw = span.slice(bytes)
+    std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "[invalid utf-8]" }
+}
+
+pub fn extract_wikilinks(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = src.len()
+    let i: u64 = 0
+    while (i + 3 < n) {
+        if (src.byte(i) == '[' && src.byte(i + 1) == '[') {
+            let start = i + 2
+            let j = start
+            let end_pos: Option<u64> = .None
+            while (j + 1 < n) {
+                if (src.byte(j) == ']' && src.byte(j + 1) == ']') {
+                    end_pos = .Some(j)
+                    break
+                }
+                if (src.byte(j) == '\n') {
+                    break
+                }
+                j += 1
+            }
+            if end_pos is .Some(close_ix) {
+                let inner = src[start..close_ix].trim()
+                let target = if (inner.find("|") catch { std.NotFound => std.u64.MAX }) < inner.len() {
+                    let pipe = inner.find("|") catch { std.NotFound => inner.len() }
+                    inner[0..pipe].trim()
+                } else {
+                    inner
+                }
+                if (!target.is_empty() && !out.contains(target)) {
+                    out.push(target.clone())
+                }
+                i = close_ix + 2
+            } else {
+                i += 2
+            }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+fn is_tag_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '/'
+}
+
+pub fn extract_tags(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = src.len()
+    let i: u64 = 0
+    while (i < n) {
+        if (src.byte(i) == '#') {
+            let prev_ok = i == 0 || src.byte(i - 1) == ' ' || src.byte(i - 1) == '\n' || src.byte(i - 1) == '\t'
+            if (prev_ok && i + 1 < n && is_tag_char(src.byte(i + 1))) {
+                let j = i + 1
+                while (j < n && is_tag_char(src.byte(j))) {
+                    j += 1
+                }
+                let tag = src[i..j]
+                if (!out.contains(tag)) {
+                    out.push(tag.clone())
+                }
+                i = j
+            } else {
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
+    let blocks: Vec<MdBlock> = []
+    let in_quote: u64 = 0
+    let list_ordered = false
+    let in_list = false
+    md.parse_events(src, md.Flavor.Gfm) { batch, _inlines =>
+        for ev in batch.events {
+            match ev {
+                md.Block.Quote { count } => { in_quote += count }
+                md.Block.EndQuote { count } => {
+                    if (in_quote >= count) { in_quote -= count } else { in_quote = 0 }
+                }
+                md.Block.Item { kind, .. } => {
+                    in_list = true
+                    list_ordered = match kind {
+                        md.ListKind.Ordered => true,
+                        md.ListKind.Bullet => false,
+                    }
+                }
+                md.Block.EndItem => { in_list = false }
+                md.Block.EndList { .. } => { in_list = false }
+                md.Block.Heading { level, text } => {
+                    let t = slice_to_str(batch.text, text).trim()
+                    if (!t.is_empty()) {
+                        blocks.push(MdBlock.Heading { level, text: t.clone() })
+                    }
+                }
+                md.Block.Para { text, .. } => {
+                    let t = slice_to_str(batch.text, text).trim()
+                    if (!t.is_empty()) {
+                        if (in_quote > 0) {
+                            blocks.push(MdBlock.Quote { text: t.clone() })
+                        } else if (in_list) {
+                            blocks.push(MdBlock.ListItem { ordered: list_ordered, text: t.clone() })
+                        } else {
+                            let links = extract_wikilinks(t)
+                            blocks.push(MdBlock.Paragraph { text: t.clone(), links: move links })
+                        }
+                    }
+                }
+                md.Block.Code { info, text } => {
+                    let inf = slice_to_str(batch.text, info).trim()
+                    let body = slice_to_str(batch.text, text)
+                    blocks.push(MdBlock.Code { info: inf.clone(), text: body.clone() })
+                }
+                md.Block.Rule => { blocks.push(MdBlock.Rule) }
+                md.Block.Table { text, .. } => {
+                    let t = slice_to_str(batch.text, text).trim()
+                    if (!t.is_empty()) {
+                        blocks.push(MdBlock.Code { info: "table", text: t.clone() })
+                    }
+                }
+                md.Block.Raw { text } => {
+                    let t = slice_to_str(batch.text, text).trim()
+                    if (!t.is_empty()) {
+                        blocks.push(MdBlock.Paragraph { text: t.clone(), links: [] })
+                    }
+                }
+            }
+        }
+    }
+    blocks
+}
+
+pub fn extract_headings(src: str) -> Vec<MdHeading> {
+    let out: Vec<MdHeading> = []
+    let blocks = parse_markdown_blocks(src)
+    for b in blocks {
+        if b is MdBlock.Heading { level, text } {
+            out.push(MdHeading { level, text: text.clone() })
+        }
+    }
+    out
+}
