@@ -1,0 +1,355 @@
+namespace obsidian
+
+pub struct EditorDoc {
+    doc: ui.doc.Document
+    caret: u64 = 0
+    anchor: u64 = 0
+    focused: bool = false
+}
+
+pub fn editor_new(src: str) -> EditorDoc {
+    let d = ui.doc.Document.new(src.clone(), ui.doc.HistoryLimit { edits: 256, bytes: 4_194_304 })
+    EditorDoc { doc: move d, caret: 0, anchor: 0, focused: false }
+}
+
+pub fn editor_text(ed: EditorDoc) -> str {
+    ed.doc.to_str()
+}
+
+fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {
+    if (v < lo) { lo } else if (v > hi) { hi } else { v }
+}
+
+fn line_starts_of(src: str) -> Vec<u64> {
+    let starts: Vec<u64> = [0]
+    for i in 0..src.len() {
+        if (src.byte(i) == '\n') {
+            starts.push(i + 1)
+        }
+    }
+    starts
+}
+
+fn find_line_for_caret(starts: [u64], caret: u64) -> u64 {
+    let line: u64 = 0
+    for i in 0..starts.len() {
+        if (starts[i] <= caret) {
+            line = i
+        } else {
+            break
+        }
+    }
+    line
+}
+
+fn move_vertical(src: str, caret: u64, down: bool) -> u64 {
+    let starts = line_starts_of(src)
+    let cur = find_line_for_caret(starts.view_of(), caret)
+    let col = caret - starts[cur]
+    if (!down) {
+        if (cur == 0) { return 0 }
+        let prev_start = starts[cur - 1]
+        let prev_end = if (starts[cur] > 0) { starts[cur] - 1 } else { 0 }
+        let prev_len = prev_end - prev_start
+        let target = prev_start + (if (col < prev_len) { col } else { prev_len })
+        ui.edit_snap(std.bytes.of_str(src).view_of(), 0, src.len(), target)
+    } else {
+        if (cur + 1 >= starts.len()) { return src.len() }
+        let next_start = starts[cur + 1]
+        let next_end = if (cur + 2 < starts.len()) { starts[cur + 2] - 1 } else { src.len() }
+        let next_len = next_end - next_start
+        let target = next_start + (if (col < next_len) { col } else { next_len })
+        ui.edit_snap(std.bytes.of_str(src).view_of(), 0, src.len(), target)
+    }
+}
+
+fn line_bounds_at(src: str, caret: u64) -> (u64, u64) {
+    let starts = line_starts_of(src)
+    let cur = find_line_for_caret(starts.view_of(), caret)
+    let lo = starts[cur]
+    let hi = if (cur + 1 < starts.len()) { starts[cur + 1] - 1 } else { src.len() }
+    (lo, hi)
+}
+
+fn apply_replace(mut ed: EditorDoc, sel_a: u64, sel_b: u64, insert: str) -> bool {
+    let lo = if (sel_a < sel_b) { sel_a } else { sel_b }
+    let hi = if (sel_a > sel_b) { sel_a } else { sel_b }
+    let rev = ed.doc.rev()
+    if ed.doc.apply(rev, ui.doc.Edit.Replace {
+        selection: ui.doc.Selection { anchor: lo, caret: hi },
+        text: insert.clone(),
+    }) is .Some(_) {
+        let next_c = lo + insert.len()
+        ed.caret = next_c
+        ed.anchor = next_c
+        true
+    } else {
+        false
+    }
+}
+
+// Returns (handled, text_changed)
+pub fn editor_handle_input(mut ed: EditorDoc, move ev: ui.InputEvent) -> (bool, bool) {
+    let cur_str = ed.doc.to_str()
+    let len = cur_str.len()
+    ed.caret = clamp_u64(ed.caret, 0, len)
+    ed.anchor = clamp_u64(ed.anchor, 0, len)
+    let bytes = std.bytes.of_str(cur_str)
+
+    match move ev.kind {
+        ui.InputKind.Focus => {
+            ed.focused = true
+            (true, false)
+        }
+        ui.InputKind.Blur => {
+            ed.focused = false
+            (true, false)
+        }
+        ui.InputKind.Text { text } => {
+            ed.focused = true
+            let changed = apply_replace(mut ed, ed.anchor, ed.caret, text)
+            (true, changed)
+        }
+        ui.InputKind.Key { key, .. } => {
+            ed.focused = true
+            match key {
+                ui.KeyIn.Enter => {
+                    let changed = apply_replace(mut ed, ed.anchor, ed.caret, "\n")
+                    return (true, changed)
+                }
+                ui.KeyIn.Space => {
+                    let changed = apply_replace(mut ed, ed.anchor, ed.caret, " ")
+                    return (true, changed)
+                }
+                ui.KeyIn.Tab => {
+                    let changed = apply_replace(mut ed, ed.anchor, ed.caret, "  ")
+                    return (true, changed)
+                }
+                ui.KeyIn.Up => {
+                    let next = move_vertical(cur_str, ed.caret, false)
+                    ed.caret = next
+                    if (!ev.mods.shift) { ed.anchor = next }
+                    return (true, false)
+                }
+                ui.KeyIn.Down => {
+                    let next = move_vertical(cur_str, ed.caret, true)
+                    ed.caret = next
+                    if (!ev.mods.shift) { ed.anchor = next }
+                    return (true, false)
+                }
+                ui.KeyIn.Home => {
+                    let (lo, _) = line_bounds_at(cur_str, ed.caret)
+                    ed.caret = lo
+                    if (!ev.mods.shift) { ed.anchor = lo }
+                    return (true, false)
+                }
+                ui.KeyIn.End => {
+                    let (_, hi) = line_bounds_at(cur_str, ed.caret)
+                    ed.caret = hi
+                    if (!ev.mods.shift) { ed.anchor = hi }
+                    return (true, false)
+                }
+                ui.KeyIn.Backspace => {
+                    if (ed.anchor != ed.caret) {
+                        let changed = apply_replace(mut ed, ed.anchor, ed.caret, "")
+                        return (true, changed)
+                    } else if (ed.caret > 0) {
+                        let prev = ui.edit_step(bytes.view_of(), 0, len, ed.caret, false, ui.CaretUnit.Grapheme)
+                        let changed = apply_replace(mut ed, prev, ed.caret, "")
+                        return (true, changed)
+                    }
+                    return (true, false)
+                }
+                ui.KeyIn.Delete => {
+                    if (ed.anchor != ed.caret) {
+                        let changed = apply_replace(mut ed, ed.anchor, ed.caret, "")
+                        return (true, changed)
+                    } else if (ed.caret < len) {
+                        let next = ui.edit_step(bytes.view_of(), 0, len, ed.caret, true, ui.CaretUnit.Grapheme)
+                        let changed = apply_replace(mut ed, ed.caret, next, "")
+                        return (true, changed)
+                    }
+                    return (true, false)
+                }
+                ui.KeyIn.Left => {
+                    let next = if (ev.mods.ctrl || ev.mods.cmd) {
+                        ui.edit_step(bytes.view_of(), 0, len, ed.caret, false, ui.CaretUnit.Word)
+                    } else {
+                        ui.edit_step(bytes.view_of(), 0, len, ed.caret, false, ui.CaretUnit.Grapheme)
+                    }
+                    ed.caret = next
+                    if (!ev.mods.shift) { ed.anchor = next }
+                    return (true, false)
+                }
+                ui.KeyIn.Right => {
+                    let next = if (ev.mods.ctrl || ev.mods.cmd) {
+                        ui.edit_step(bytes.view_of(), 0, len, ed.caret, true, ui.CaretUnit.Word)
+                    } else {
+                        ui.edit_step(bytes.view_of(), 0, len, ed.caret, true, ui.CaretUnit.Grapheme)
+                    }
+                    ed.caret = next
+                    if (!ev.mods.shift) { ed.anchor = next }
+                    return (true, false)
+                }
+                _ => {
+                    let norm_mods = ui.Mods {
+                        ctrl: ev.mods.ctrl || ev.mods.cmd,
+                        shift: ev.mods.shift,
+                        opt: ev.mods.opt,
+                    }
+                    match ui.edit_key_on(key, norm_mods, false) {
+                        ui.EditKey.Undo => {
+                            let rev = ed.doc.rev()
+                            if ed.doc.apply(rev, ui.doc.Edit.Undo) is .Some(_) {
+                                let nc = ed.doc.last_caret() ?? 0
+                                ed.caret = nc
+                                ed.anchor = nc
+                                return (true, true)
+                            }
+                            return (true, false)
+                        }
+                        ui.EditKey.Redo => {
+                            let rev = ed.doc.rev()
+                            if ed.doc.apply(rev, ui.doc.Edit.Redo) is .Some(_) {
+                                let nc = ed.doc.last_caret() ?? 0
+                                ed.caret = nc
+                                ed.anchor = nc
+                                return (true, true)
+                            }
+                            return (true, false)
+                        }
+                        ui.EditKey.SelectAll => {
+                            ed.anchor = 0
+                            ed.caret = len
+                            return (true, false)
+                        }
+                        _ => return (false, false),
+                    }
+                }
+            }
+        }
+        _ => (false, false),
+    }
+}
+
+pub fn editor_jump_line(mut ed: EditorDoc, line_ix: u64) {
+    let src = ed.doc.to_str()
+    let starts = line_starts_of(src)
+    let target = if (line_ix < starts.len()) {
+        if (line_ix + 1 < starts.len()) { starts[line_ix + 1] - 1 } else { src.len() }
+    } else {
+        src.len()
+    }
+    ed.caret = target
+    ed.anchor = target
+    ed.focused = true
+}
+
+fn line_color(line: str, p: Palette) -> ui.Color {
+    let t = line.trim()
+    if (t.starts_with("#")) { p.base_100 }
+    else if (t.starts_with("```")) { p.green }
+    else if (t.starts_with(">")) { p.base_60 }
+    else if (t.starts_with("- ") || t.starts_with("* ")) { p.base_70 }
+    else if (t.contains("[[") && t.contains("]]")) { p.accent_bright }
+    else { p.base_100 }
+}
+
+pub fn draw_multiline_editor(ed: EditorDoc, p: Palette, font_size: f32, mut v: ui.View<Msg>) {
+    let src = ed.doc.to_str()
+    let starts = line_starts_of(src)
+    let active_line = find_line_for_caret(starts.view_of(), clamp_u64(ed.caret, 0, src.len()))
+
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(p.base_00),
+        pad: ui.Insets { left: 0.0, top: 8.0, right: 8.0, bottom: 8.0 },
+    })
+    let active_row_st = v.style(ui.Style {
+        bg: .Some(p.base_10),
+        radius: 3.0,
+        pad: ui.Insets { left: 6.0, top: 2.0, right: 8.0, bottom: 2.0 },
+    })
+    let idle_row_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        radius: 3.0,
+        pad: ui.Insets { left: 6.0, top: 2.0, right: 8.0, bottom: 2.0 },
+    })
+    let gutter_st = v.style(ui.Style {
+        color: .Some(p.base_50),
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, align: .Right },
+    })
+    let gutter_active_st = v.style(ui.Style {
+        color: .Some(p.accent),
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, align: .Right },
+    })
+    let caret_st = v.style(ui.Style {
+        bg: .Some(p.accent),
+        radius: 1.0,
+    })
+
+    let code_sz: f32 = if (font_size > 2.0) { font_size - 1.0 } else { 13.0 }
+    let line_h: f32 = code_sz + 7.0
+
+    v.col("md-editor-box", ui.Box { w: .Fill, h: .Fill, style: wrap_st }) { mut v =>
+        v.scroll("md-editor-scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+            for i in 0..starts.len() {
+                let lo = starts[i]
+                let raw_hi = if (i + 1 < starts.len()) { starts[i + 1] - 1 } else { src.len() }
+                let hi = if (raw_hi > lo && src.byte(raw_hi - 1) == '\r') { raw_hi - 1 } else { raw_hi }
+                let line_str = src[lo..hi]
+                let is_cur = i == active_line
+                let rst = if (is_cur && ed.focused) { active_row_st } else { idle_row_st }
+                let gst = if (is_cur) { gutter_active_st } else { gutter_st }
+                let col = line_color(line_str, p)
+                let txt_st = v.style(ui.Style {
+                    color: .Some(col),
+                    font: ui.Font {
+                        size_pt: code_sz,
+                        face: if (line_str.trim().starts_with("#")) { ui.FACE_BOLD } else { ui.FACE_MONO },
+                        line_height: line_h,
+                    },
+                })
+                let line_num = i + 1
+                v.row("ed-ln-$i", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: rst }) { mut v =>
+                    v.text_box("ed-g-$i", "$line_num", .Fixed { pt: 32.0 }, .Hug, gst)
+                    if (is_cur && ed.focused) {
+                        let rel = clamp_u64(ed.caret, lo, hi) - lo
+                        let before = line_str[0..rel]
+                        let after = line_str[rel..line_str.len()]
+                        v.row("ed-line-live-$i", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                            if (!before.is_empty()) {
+                                v.text("ed-b-$i", before, txt_st)
+                            }
+                            v.rect("ed-caret-$i", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: line_h - 3.0 }, style: caret_st })
+                            if (!after.is_empty()) {
+                                v.text("ed-a-$i", after, txt_st)
+                            }
+                        }
+                    } else {
+                        let shown = if (line_str.is_empty()) { " " } else { line_str }
+                        v.text_box("ed-t-$i", shown, .Fill, .Hug, txt_st)
+                    }
+                }
+                v.on_click(Msg.EditorClickLine { line_ix: i })
+            }
+        }
+    }
+    v.on_click(Msg.EditorFocus)
+    v.on_input() { move ev =>
+        match ev.kind {
+            ui.InputKind.Key { key, .. } => {
+                let is_ctrl = ev.mods.ctrl || ev.mods.cmd
+                let pass_shortcut = is_ctrl && (key == .Char { ch: 115u32 } || key == .Char { ch: 111u32 } || key == .Char { ch: 112u32 } || key == .Char { ch: 103u32 })
+                if (pass_shortcut || key == .Escape) {
+                    ui.Reply.Pass
+                } else {
+                    ui.Reply.Send(Msg.EditorInput { ev })
+                }
+            }
+            ui.InputKind.Text { .. } => ui.Reply.Send(Msg.EditorInput { ev }),
+            ui.InputKind.Focus => ui.Reply.Send(Msg.EditorInput { ev }),
+            ui.InputKind.Blur => ui.Reply.Send(Msg.EditorInput { ev }),
+            _ => ui.Reply.Pass,
+        }
+    }
+}

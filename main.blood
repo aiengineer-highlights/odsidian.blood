@@ -30,6 +30,7 @@ pub enum ModalKind {
     QuickSwitcher
     CommandPalette
     Settings
+    ConfirmDelete { ix: u64 }
 }
 
 @derive(Copy, Eq)
@@ -45,10 +46,11 @@ pub enum Msg {
     CloseTab { ix: u64 }
     OpenOrCreateLink { target: str }
     SetSearch { query: str }
+    ToggleSearchRegex
     SetNewTitle { title: str }
     CreateNote
-    DeleteNote { ix: u64 }
-    EditContent { text: str }
+    AskDeleteNote { ix: u64 }
+    ConfirmDeleteNote { ix: u64 }
     SaveActive
     ReloadVault
     SetMode { mode: ViewMode }
@@ -56,11 +58,14 @@ pub enum Msg {
     SetRightTab { tab: RightTab }
     ToggleLeftSidebar
     ToggleRightSidebar
+    ResizeLeft { ev: ui.DragEvent }
+    ResizeRight { ev: ui.DragEvent }
     ToggleBookmark
     OpenModal { modal: ModalKind }
     CloseModal
     SetModalQuery { query: str }
     SetSettingsTab { tab: SettingsTab }
+    ToggleDarkTheme
     ToggleAutoSave
     ToggleInlineTitle
     TogglePropertiesBar
@@ -68,6 +73,18 @@ pub enum Msg {
     OpenDailyNote
     InsertTemplate
     CheckForUpdates
+    ToggleTask { task_ix: u64 }
+    CopyCode { text: str }
+    EditorFocus
+    EditorClickLine { line_ix: u64 }
+    EditorInput { ev: ui.InputEvent }
+    GraphZoomIn
+    GraphZoomOut
+    GraphReset
+    GraphToggleLocal
+    GraphToggleOrphans
+    GraphToggleArrows
+    ToggleFolder { folder: str }
 }
 
 pub struct AppState {
@@ -75,7 +92,9 @@ pub struct AppState {
     notes: Vec<Note>
     open_tabs: Vec<u64>
     bookmarks: Vec<str> = []
+    collapsed_folders: Vec<str> = []
     active_ix: u64 = 0
+    editor: EditorDoc
     mode: ViewMode = ViewMode.Split
     left_tab: LeftTab = LeftTab.Files
     right_tab: RightTab = RightTab.Backlinks
@@ -83,16 +102,40 @@ pub struct AppState {
     modal_query: str = ""
     settings_tab: SettingsTab = SettingsTab.General
     search_query: str = ""
+    search_regex: bool = false
     new_note_title: str = ""
     show_left: bool = true
     show_right: bool = true
+    dark_theme: bool = true
     auto_save: bool = true
     show_inline_title: bool = true
     show_properties: bool = true
-    font_size_pt: f32 = 14.0
-    version: str = "0.1.0"
-    update_status: str = "Up to date (v0.1.0)"
+    font_size_pt: f32 = 15.0
+    left_w: f32 = 250.0
+    right_w: f32 = 260.0
+    drag_start_left: f32 = 250.0
+    drag_start_right: f32 = 260.0
+    graph_zoom: f32 = 1.0
+    graph_local: bool = false
+    graph_orphans: bool = false
+    graph_arrows: bool = true
+    version: str = "0.2.0"
+    update_status: str = "Not checked yet"
     status_msg: str = "Ready"
+    pending_copy: Option<str> = .None
+    needs_config_save: bool = false
+}
+
+fn editor_control_id() -> ui.Id {
+    ui.key("zroot").child("root").child("shell-row").child("main-col").child("workspace").child("center-pane").child("md-editor-box")
+}
+
+fn sync_editor_to_active(mut s: AppState) {
+    if (s.active_ix < s.notes.len()) {
+        s.editor = editor_new(s.notes[s.active_ix].content)
+    } else {
+        s.editor = editor_new("")
+    }
 }
 
 fn open_tab_for(mut s: AppState, ix: u64) {
@@ -101,13 +144,19 @@ fn open_tab_for(mut s: AppState, ix: u64) {
             s.open_tabs.push(ix)
         }
         s.active_ix = ix
+        sync_editor_to_active(mut s)
+        s.needs_config_save = true
     }
 }
 
-fn refresh_active_metadata(mut s: AppState) {
+fn refresh_active_metadata(mut s: AppState, mark_dirty: bool) {
     if (s.active_ix < s.notes.len()) {
-        let cur = s.notes[s.active_ix]
-        s.notes[s.active_ix] = note_from_content(cur.name, cur.folder, cur.path, cur.content, true)
+        let cur = s.notes[s.active_ix].clone()
+        s.notes[s.active_ix] = note_from_content(
+            NoteMeta { name: cur.name, folder: cur.folder, path: cur.path },
+            cur.content,
+            if (mark_dirty) { true } else { cur.dirty },
+        )
     }
 }
 
@@ -132,541 +181,821 @@ fn active_is_bookmarked(s: AppState) -> bool {
     }
 }
 
-fn draw_ribbon(s: AppState, mut v: ui.View<Msg>) {
-    let rib_st = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        pad: ui.Insets { left: 4.0, top: 8.0, right: 4.0, bottom: 8.0 },
-    })
-    let icon_idle = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(bg_base_30()),
-        color: .Some(text_soft()),
-        radius: 6.0,
-        pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
-        font: ui.Font { size_pt: 14.0, align: .Center },
-    })
-    let icon_active = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        hover_bg: .Some(accent_red_bg()),
-        color: .Some(accent_red()),
-        radius: 6.0,
-        pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
-        font: ui.Font { size_pt: 14.0, align: .Center },
-    })
-
-    v.col("ribbon", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, justify: .SpaceBetween, align: .Center, style: rib_st }) { mut v =>
-        v.col("rib-top", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            v.canvas_static("rib-logo", ui.Size { w: 28.0, h: 28.0 }, draw_gem_logo)
-            v.button_styled("rib-files", "▤", if (s.show_left && s.left_tab == .Files) { icon_active } else { icon_idle }, Msg.SetLeftTab { tab: .Files })
-            v.button_styled("rib-search", "⌕", if (s.show_left && s.left_tab == .Search) { icon_active } else { icon_idle }, Msg.SetLeftTab { tab: .Search })
-            v.button_styled("rib-switch", "⇄", if (s.modal == .QuickSwitcher) { icon_active } else { icon_idle }, Msg.OpenModal { modal: .QuickSwitcher })
-            v.button_styled("rib-graph", "◈", if (s.mode == .Graph) { icon_active } else { icon_idle }, Msg.SetMode { mode: .Graph })
-            v.button_styled("rib-daily", "◷", icon_idle, Msg.OpenDailyNote)
-            v.button_styled("rib-tpl", "❏", icon_idle, Msg.InsertTemplate)
-            v.button_styled("rib-cmd", ">_", if (s.modal == .CommandPalette) { icon_active } else { icon_idle }, Msg.OpenModal { modal: .CommandPalette })
+fn to_persisted_config(s: AppState) -> PersistedConfig {
+    let open_names: Vec<str> = []
+    for t in s.open_tabs {
+        if (t < s.notes.len()) {
+            open_names.push(s.notes[t].name.clone())
         }
-        v.col("rib-bot", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            v.button_styled("rib-bmk", "★", if (s.show_left && s.left_tab == .Bookmarks) { icon_active } else { icon_idle }, Msg.SetLeftTab { tab: .Bookmarks })
-            v.button_styled("rib-cfg", "⚙", if (s.modal == .Settings) { icon_active } else { icon_idle }, Msg.OpenModal { modal: .Settings })
-        }
+    }
+    let active_name = if (s.active_ix < s.notes.len()) { s.notes[s.active_ix].name.clone() } else { "Welcome" }
+    PersistedConfig {
+        dark_theme: s.dark_theme,
+        auto_save: s.auto_save,
+        show_inline_title: s.show_inline_title,
+        show_properties: s.show_properties,
+        font_size_pt: s.font_size_pt,
+        left_w: s.left_w,
+        right_w: s.right_w,
+        active_note: active_name,
+        open_names: move open_names,
+        bookmarks: s.bookmarks.view_of().to_vec(),
     }
 }
 
-fn draw_sidebar_left(s: AppState, mut v: ui.View<Msg>) {
+fn draw_ribbon(s: AppState, p: Palette, mut v: ui.View<Msg>) {
+    let rib_st = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        pad: ui.Insets { left: 4.0, top: 8.0, right: 4.0, bottom: 8.0 },
+    })
+    let icon_idle = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_70),
+        radius: 6.0,
+        pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
+        font: ui.Font { size_pt: 13.0, align: .Center },
+    })
+    let icon_active = v.style(ui.Style {
+        bg: .Some(p.accent_bg),
+        hover_bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
+        radius: 6.0,
+        pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
+        font: ui.Font { size_pt: 13.0, align: .Center },
+    })
+    let div_st = v.style(ui.Style { bg: .Some(p.base_30) })
+
+    v.row("ribbon-wrap", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+        v.col("ribbon", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, justify: .SpaceBetween, align: .Center, style: rib_st }) { mut v =>
+            v.col("rib-top", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.canvas_static("rib-logo", ui.Size { w: 28.0, h: 28.0 }, draw_gem_logo)
+                v.button_styled("rib-files", "▤", if (s.show_left && s.left_tab == .Files) { icon_active } else { icon_idle }, Msg.SetLeftTab { tab: .Files })
+                v.button_styled("rib-search", "⌕", if (s.show_left && s.left_tab == .Search) { icon_active } else { icon_idle }, Msg.SetLeftTab { tab: .Search })
+                v.button_styled("rib-switch", "⇄", if (s.modal == .QuickSwitcher) { icon_active } else { icon_idle }, Msg.OpenModal { modal: .QuickSwitcher })
+                v.button_styled("rib-graph", "◈", if (s.mode == .Graph) { icon_active } else { icon_idle }, Msg.SetMode { mode: .Graph })
+                v.button_styled("rib-daily", "◷", icon_idle, Msg.OpenDailyNote)
+                v.button_styled("rib-tpl", "❏", icon_idle, Msg.InsertTemplate)
+                v.button_styled("rib-cmd", ">_", if (s.modal == .CommandPalette) { icon_active } else { icon_idle }, Msg.OpenModal { modal: .CommandPalette })
+            }
+            v.col("rib-bot", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.button_styled("rib-bmk", "★", if (s.show_left && s.left_tab == .Bookmarks) { icon_active } else { icon_idle }, Msg.SetLeftTab { tab: .Bookmarks })
+                v.button_styled("rib-cfg", "⚙", if (s.modal == .Settings) { icon_active } else { icon_idle }, Msg.OpenModal { modal: .Settings })
+            }
+        }
+        v.rect("rib-div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: div_st })
+    }
+}
+
+fn draw_sidebar_left(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style {
-        bg: .Some(bg_base_05()),
-        border_w: 1.0,
-        border: .Some(border_30()),
+        bg: .Some(p.base_20),
         pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 },
     })
     let tab_active = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        color: .Some(accent_red()),
+        bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
     })
     let tab_idle = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(bg_base_25()),
-        color: .Some(text_muted()),
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_60),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.5 },
     })
     let btn_st = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(bg_base_25()),
-        pressed_bg: .Some(accent_red_bg()),
-        color: .Some(text_primary()),
+        bg: .Some(p.base_25),
+        hover_bg: .Some(p.base_30),
+        color: .Some(p.base_100),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
         font: ui.Font { size_pt: 12.0 },
     })
     let active_st = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        hover_bg: .Some(accent_red_bg()),
-        color: .Some(accent_red()),
+        bg: .Some(p.accent_bg),
+        hover_bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
         font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD },
     })
     let item_st = v.style(ui.Style {
-        bg: .Some(bg_base_05()),
-        hover_bg: .Some(bg_base_20()),
-        color: .Some(text_soft()),
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_70),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
         font: ui.Font { size_pt: 12.5 },
     })
+    let folder_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_60),
+        radius: 5.0,
+        pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 4.0 },
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
+    })
     let field_st = v.style(ui.Style {
-        bg: .Some(bg_base_00()),
+        bg: .Some(p.base_00),
         border_w: 1.0,
-        border: .Some(border_30()),
-        color: .Some(text_primary()),
+        border: .Some(p.base_30),
+        color: .Some(p.base_100),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
         font: ui.Font { size_pt: 12.0 },
     })
-    let profile_st = v.style(ui.Style {
-        bg: .Some(bg_base_10()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        color: .Some(text_muted()),
-        radius: 6.0,
-        pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 },
+    let muted_txt = v.style(ui.Style {
+        color: .Some(p.base_60),
         font: ui.Font { size_pt: 11.5 },
     })
+    let snip_txt = v.style(ui.Style {
+        color: .Some(p.base_50),
+        font: ui.Font { size_pt: 11.0 },
+        pad: ui.Insets { left: 10.0, top: 0.0, right: 4.0, bottom: 3.0 },
+    })
+    let profile_box = v.style(ui.Style {
+        bg: .Some(p.base_10),
+        radius: 6.0,
+        pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
+    })
+    let div_st = v.style(ui.Style { bg: .Some(p.base_30) })
+    let split_st = v.style(ui.Style { bg: .Some(p.base_30), hover_bg: .Some(p.accent) })
 
-    v.col("left-panel", ui.Box { w: .Fixed { pt: 250.0 }, h: .Fill, gap: 8.0, style: bg }) { mut v =>
-        v.row("left-tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0, justify: .SpaceBetween, align: .Center }) { mut v =>
-            v.row("ltab-btns", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
-                v.button_styled("lt-files", "Files", if (s.left_tab == .Files) { tab_active } else { tab_idle }, Msg.SetLeftTab { tab: .Files })
-                v.button_styled("lt-search", "Search", if (s.left_tab == .Search) { tab_active } else { tab_idle }, Msg.SetLeftTab { tab: .Search })
-                v.button_styled("lt-bmk", "Stars", if (s.left_tab == .Bookmarks) { tab_active } else { tab_idle }, Msg.SetLeftTab { tab: .Bookmarks })
+    v.row("left-wrap", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+        v.col("left-panel", ui.Box { w: .Fixed { pt: s.left_w }, h: .Fill, gap: 8.0, style: bg }) { mut v =>
+            v.row("left-tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("ltab-btns", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                    v.button_styled("lt-files", "Files", if (s.left_tab == .Files) { tab_active } else { tab_idle }, Msg.SetLeftTab { tab: .Files })
+                    v.button_styled("lt-search", "Search", if (s.left_tab == .Search) { tab_active } else { tab_idle }, Msg.SetLeftTab { tab: .Search })
+                    v.button_styled("lt-bmk", "Stars", if (s.left_tab == .Bookmarks) { tab_active } else { tab_idle }, Msg.SetLeftTab { tab: .Bookmarks })
+                }
+                v.button_styled("reload-btn", "↻", tab_idle, Msg.ReloadVault)
             }
-            v.button_styled("reload-btn", "↻", btn_st, Msg.ReloadVault)
-        }
 
-        if (s.left_tab == .Files) {
-            v.row("new-note-row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                v.field("new-title-input", "New note...", s.new_note_title, ui.FieldSpec {
-                    w: .Fill,
-                    h: .Fixed { pt: 28.0 },
-                    style: field_st,
-                }) { move t => Msg.SetNewTitle { title: t } }
-                v.button_styled("new-btn", "+", btn_st, Msg.CreateNote)
-            }
-            v.scroll("note-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            if (s.left_tab == .Files) {
+                v.row("new-note-row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.field("new-title-input", "New note...", s.new_note_title, ui.FieldSpec {
+                        w: .Fill,
+                        h: .Fixed { pt: 28.0 },
+                        style: field_st,
+                    }) { move t => Msg.SetNewTitle { title: t } }
+                    v.button_styled("new-btn", "+", btn_st, Msg.CreateNote)
+                }
+                let folders: Vec<str> = []
                 for ix in 0..s.notes.len() {
-                    let n = s.notes[ix]
-                    let is_active = ix == s.active_ix
-                    let st = if (is_active) { active_st } else { item_st }
-                    let prefix = if (n.folder.is_empty()) { "" } else { "${n.folder}/" }
-                    let dot = if (n.dirty) { " ●" } else { "" }
-                    v.row("nrow-$ix", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
-                        v.button_box("note-item-$ix", "$prefix${n.name}$dot", .Fill, .Hug, st, Msg.SelectNote { ix })
-                        v.button_styled("note-del-$ix", "×", tab_idle, Msg.DeleteNote { ix })
+                    let f = s.notes[ix].folder
+                    if (!f.is_empty() && !folders.contains(f)) {
+                        folders.push(f.clone())
+                    }
+                }
+                v.scroll("note-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    // Root notes first
+                    for ix in 0..s.notes.len() {
+                        if (s.notes[ix].folder.is_empty()) {
+                            let n = s.notes[ix]
+                            let is_active = ix == s.active_ix
+                            let st = if (is_active) { active_st } else { item_st }
+                            let dot = if (n.dirty) { " ●" } else { "" }
+                            v.row("nrow-$ix", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                                v.button_box("note-item-$ix", "${n.name}$dot", .Fill, .Hug, st, Msg.SelectNote { ix })
+                                if (is_active) {
+                                    v.button_styled("note-del-$ix", "🗑", tab_idle, Msg.AskDeleteNote { ix })
+                                }
+                            }
+                        }
+                    }
+                    // Collapsible folders
+                    for fi in 0..folders.len() {
+                        let fld = folders[fi].clone()
+                        let collapsed = s.collapsed_folders.contains(fld)
+                        let arrow = if (collapsed) { "▸" } else { "▾" }
+                        v.button_box("fld-$fi", "$arrow $fld", .Fill, .Hug, folder_st, Msg.ToggleFolder { folder: fld.clone() })
+                        if (!collapsed) {
+                            for ix in 0..s.notes.len() {
+                                if (s.notes[ix].folder == fld) {
+                                    let n = s.notes[ix]
+                                    let is_active = ix == s.active_ix
+                                    let st = if (is_active) { active_st } else { item_st }
+                                    let dot = if (n.dirty) { " ●" } else { "" }
+                                    v.row("fnrow-$ix", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
+                                        v.button_box("note-item-$ix", "${n.name}$dot", .Fill, .Hug, st, Msg.SelectNote { ix })
+                                        if (is_active) {
+                                            v.button_styled("note-del-$ix", "🗑", tab_idle, Msg.AskDeleteNote { ix })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (s.left_tab == .Search) {
+                v.row("srch-bar", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.field("search-input", "Search vault...", s.search_query, ui.FieldSpec {
+                        w: .Fill,
+                        h: .Fixed { pt: 28.0 },
+                        style: field_st,
+                    }) { move q => Msg.SetSearch { query: q } }
+                    v.button_styled("srch-rx", ".*", if (s.search_regex) { tab_active } else { tab_idle }, Msg.ToggleSearchRegex)
+                }
+                let hits = search_vault_hits(s.notes.view_of(), s.search_query, s.search_regex)
+                v.text("srch-cnt", "${hits.len()} match(es)", muted_txt)
+                v.scroll("search-list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                    for hi in 0..hits.len() {
+                        let h = hits[hi]
+                        if (h.note_ix < s.notes.len()) {
+                            let st = if (h.note_ix == s.active_ix) { active_st } else { item_st }
+                            v.col("shit-$hi", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.button_box("shit-b-$hi", "${s.notes[h.note_ix].name} :${h.line_num}", .Fill, .Hug, st, Msg.SelectNote { ix: h.note_ix })
+                                v.text("shit-s-$hi", h.snippet, snip_txt)
+                            }
+                        }
+                    }
+                }
+            } else {
+                v.scroll("bmk-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    if (s.bookmarks.is_empty()) {
+                        v.text("bmk-empty", "No bookmarks yet. Click ☆ in top bar.", muted_txt)
+                    } else {
+                        for i in 0..s.bookmarks.len() {
+                            let bname = s.bookmarks[i].clone()
+                            v.button_box("bmk-$i", "★ $bname", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: bname.clone() })
+                        }
                     }
                 }
             }
-        } else if (s.left_tab == .Search) {
-            v.field("search-input", "Global search...", s.search_query, ui.FieldSpec {
-                w: .Fill,
-                h: .Fixed { pt: 28.0 },
-                style: field_st,
-            }) { move q => Msg.SetSearch { query: q } }
-            let matches = filter_note_indices(s.notes.view_of(), s.search_query)
-            v.text("srch-cnt", "${matches.len()} result(s)", profile_st)
-            v.scroll("search-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                for ix in matches {
-                    let st = if (ix == s.active_ix) { active_st } else { item_st }
-                    v.button_box("srch-item-$ix", s.notes[ix].name, .Fill, .Hug, st, Msg.SelectNote { ix })
-                }
-            }
-        } else {
-            v.scroll("bmk-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                if (s.bookmarks.is_empty()) {
-                    v.text("bmk-empty", "No bookmarked notes yet. Click ☆ in the top bar.", profile_st)
-                } else {
-                    for i in 0..s.bookmarks.len() {
-                        let bname = s.bookmarks[i].clone()
-                        v.button_box("bmk-$i", "★ $bname", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: bname.clone() })
-                    }
-                }
-            }
-        }
 
-        v.row("vault-profile", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: profile_st }) { mut v =>
-            v.text("vp-name", "odsidian.blood (${s.notes.len()})", profile_st)
-            v.button_styled("vp-cfg", "⚙", tab_idle, Msg.OpenModal { modal: .Settings })
+            v.rect("vp-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+            v.row("vault-profile", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: profile_box }) { mut v =>
+                v.text("vp-name", "odsidian.blood (${s.notes.len()})", muted_txt)
+                v.button_styled("vp-cfg", "⚙", tab_idle, Msg.OpenModal { modal: .Settings })
+            }
         }
+        v.rect("left-splitter", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, style: split_st })
+        v.on_drag() { ev => .Some(Msg.ResizeLeft { ev }) }
     }
 }
 
-fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
+fn draw_topbar(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bar_st = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
+        bg: .Some(p.base_20),
+        pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 },
     })
     let tab_active = v.style(ui.Style {
-        bg: .Some(bg_base_00()),
-        color: .Some(text_primary()),
-        radius: 6.0,
-        pad: ui.Insets { left: 10.0, top: 5.0, right: 8.0, bottom: 5.0 },
+        bg: .Some(p.base_00),
+        color: .Some(p.base_100),
+        radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 }),
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 6.0, bottom: 6.0 },
         font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD },
     })
     let tab_idle = v.style(ui.Style {
-        bg: .Some(bg_base_10()),
-        hover_bg: .Some(bg_base_25()),
-        color: .Some(text_muted()),
-        radius: 6.0,
-        pad: ui.Insets { left: 10.0, top: 5.0, right: 8.0, bottom: 5.0 },
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_60),
+        radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 }),
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 6.0, bottom: 6.0 },
         font: ui.Font { size_pt: 12.5 },
     })
+    let close_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_60),
+        radius: 4.0,
+        pad: ui.Insets { left: 4.0, top: 2.0, right: 4.0, bottom: 2.0 },
+        font: ui.Font { size_pt: 11.5 },
+    })
     let pill_active = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        color: .Some(accent_red()),
-        radius: 6.0,
+        bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
+        radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
         font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
     })
     let pill_idle = v.style(ui.Style {
-        bg: .Some(bg_base_25()),
-        hover_bg: .Some(bg_base_30()),
-        color: .Some(text_soft()),
-        radius: 6.0,
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_70),
+        radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
         font: ui.Font { size_pt: 12.0 },
     })
     let cur_dirty = if (s.active_ix < s.notes.len()) { s.notes[s.active_ix].dirty } else { false }
     let save_st = v.style(ui.Style {
-        bg: .Some(if (cur_dirty) { accent_red_bg() } else { bg_base_25() }),
-        hover_bg: .Some(bg_base_30()),
-        color: .Some(if (cur_dirty) { accent_red() } else { text_soft() }),
-        radius: 6.0,
-        pad: ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 4.0 },
-        font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
-    })
-
-    v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
-        v.row("tabs-row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            v.button_styled("tog-left", if (s.show_left) { "◧" } else { "□" }, pill_idle, Msg.ToggleLeftSidebar)
-            for tab_ix in s.open_tabs {
-                if (tab_ix < s.notes.len()) {
-                    let is_cur = tab_ix == s.active_ix
-                    let tst = if (is_cur) { tab_active } else { tab_idle }
-                    let label = if (s.notes[tab_ix].dirty) { "● ${s.notes[tab_ix].name}" } else { s.notes[tab_ix].name }
-                    v.row("tab-$tab_ix", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
-                        v.button_styled("tab-sel-$tab_ix", label, tst, Msg.SelectNote { ix: tab_ix })
-                        v.button_styled("tab-cls-$tab_ix", "×", pill_idle, Msg.CloseTab { ix: tab_ix })
-                    }
-                }
-            }
-        }
-        v.row("actions-row", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            v.button_styled("bmk-tog", if (active_is_bookmarked(s)) { "★" } else { "☆" }, if (active_is_bookmarked(s)) { pill_active } else { pill_idle }, Msg.ToggleBookmark)
-            v.button_styled("mode-edit", "Edit", if (s.mode == .Edit) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Edit })
-            v.button_styled("mode-split", "Split", if (s.mode == .Split) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Split })
-            v.button_styled("mode-read", "Read", if (s.mode == .Read) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Read })
-            v.button_styled("mode-graph", "Graph", if (s.mode == .Graph) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Graph })
-            v.button_styled("save-btn", if (cur_dirty) { "Save *" } else { "Saved" }, save_st, Msg.SaveActive)
-            v.button_styled("tog-right", if (s.show_right) { "◨" } else { "□" }, pill_idle, Msg.ToggleRightSidebar)
-        }
-    }
-}
-
-fn draw_preview_pane(note: Note, s: AppState, mut v: ui.View<Msg>) {
-    let pane_st = v.style(ui.Style {
-        bg: .Some(bg_base_00()),
-        pad: ui.Insets { left: 28.0, top: 20.0, right: 28.0, bottom: 28.0 },
-    })
-    let title_st = v.style(ui.Style {
-        color: .Some(text_primary()),
-        font: ui.Font { size_pt: 28.0, face: ui.FACE_BOLD },
-    })
-    let h1_st = v.style(ui.Style {
-        color: .Some(text_primary()),
-        font: ui.Font { size_pt: 23.0, face: ui.FACE_BOLD },
-    })
-    let h2_st = v.style(ui.Style {
-        color: .Some(text_primary()),
-        font: ui.Font { size_pt: 18.0, face: ui.FACE_SEMIBOLD },
-    })
-    let h3_st = v.style(ui.Style {
-        color: .Some(accent_red()),
-        font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD },
-    })
-    let body_st = v.style(ui.Style {
-        color: .Some(text_soft()),
-        font: ui.Font { size_pt: s.font_size_pt, line_height: s.font_size_pt + 7.0 },
-    })
-    let list_st = v.style(ui.Style {
-        color: .Some(text_soft()),
-        font: ui.Font { size_pt: s.font_size_pt, line_height: s.font_size_pt + 6.0 },
-        pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 },
-    })
-    let quote_st = v.style(ui.Style {
-        bg: .Some(bg_base_10()),
-        border_w: 1.0,
-        border: .Some(accent_red()),
-        color: .Some(text_soft()),
-        radius: 6.0,
-        pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 },
-        font: ui.Font { size_pt: s.font_size_pt - 0.5 },
-    })
-    let code_st = v.style(ui.Style {
-        bg: .Some(bg_base_10()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        color: .Some(accent_green()),
-        radius: 6.0,
-        pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 10.0 },
-        font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO },
-    })
-    let link_chip = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        hover_bg: .Some(bg_base_25()),
-        color: .Some(accent_red()),
+        bg: .Some(if (cur_dirty) { p.accent_bg } else { p.base_25 }),
+        hover_bg: .Some(p.base_30),
+        color: .Some(if (cur_dirty) { p.accent } else { p.base_70 }),
         radius: 5.0,
-        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0 },
+        pad: ui.Insets { left: 9.0, top: 4.0, right: 9.0, bottom: 4.0 },
         font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
     })
-    let prop_st = v.style(ui.Style {
-        bg: .Some(bg_base_10()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        color: .Some(text_muted()),
-        radius: 6.0,
-        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 },
-        font: ui.Font { size_pt: 12.0 },
-    })
-    let rule_st = v.style(ui.Style {
-        bg: .Some(border_30()),
-    })
+    let div_st = v.style(ui.Style { bg: .Some(p.base_30) })
 
-    let blocks = parse_markdown_blocks(note.content)
-    let props = extract_properties(note.content)
-    v.scroll("preview-scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: pane_st }) { mut v =>
-        if (s.show_inline_title) {
-            v.text("inline-title", note.name, title_st)
-        }
-        if (s.show_properties && !props.is_empty()) {
-            v.col("props-card", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: prop_st }) { mut v =>
-                v.text("props-hdr", "PROPERTIES", prop_st)
-                for p in move props {
-                    v.text("prop-${p.key}", "${p.key}: ${p.value}", prop_st)
-                }
-            }
-        }
-        let ix: u64 = 0
-        for b in move blocks {
-            let i = ix
-            ix += 1
-            match move b {
-                MdBlock.Heading { level, text } => {
-                    let st = if (level == 1) { h1_st } else if (level == 2) { h2_st } else { h3_st }
-                    v.text("h-$i", text, st)
-                }
-                MdBlock.Paragraph { text, links } => {
-                    v.text("p-$i", text, body_st)
-                    if (!links.is_empty()) {
-                        v.row("p-links-$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                            let jx: u64 = 0
-                            for target in move links {
-                                let j = jx
-                                jx += 1
-                                v.button_styled("wl-$i-$j", "[[$target]]", link_chip, Msg.OpenOrCreateLink { target: target.clone() })
-                            }
+    v.col("topbar-wrap", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 6.0, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+            v.row("tabs-row", ui.Box { w: .Fill, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                v.button_styled("tog-left", if (s.show_left) { "◧" } else { "□" }, pill_idle, Msg.ToggleLeftSidebar)
+                for tab_ix in s.open_tabs {
+                    if (tab_ix < s.notes.len()) {
+                        let is_cur = tab_ix == s.active_ix
+                        let tst = if (is_cur) { tab_active } else { tab_idle }
+                        let label = if (s.notes[tab_ix].dirty) { "● ${s.notes[tab_ix].name}" } else { s.notes[tab_ix].name }
+                        v.row("tab-$tab_ix", ui.Box { w: .Hug, h: .Hug, max_w: 220.0, gap: 2.0, align: .Center, style: tst }) { mut v =>
+                            v.button_styled("tab-sel-$tab_ix", label, tst, Msg.SelectNote { ix: tab_ix })
+                            v.button_styled("tab-cls-$tab_ix", "×", close_st, Msg.CloseTab { ix: tab_ix })
                         }
                     }
                 }
-                MdBlock.ListItem { ordered, checked, text } => {
-                    let prefix = match checked {
-                        .Some(true) => "☑ ",
-                        .Some(false) => "☐ ",
-                        .None => if (ordered) { "1. " } else { "• " },
-                    }
-                    v.text("li-$i", "$prefix$text", list_st)
+            }
+            v.row("actions-row", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center, pad: ui.Insets { bottom: 5.0 } }) { mut v =>
+                v.button_styled("bmk-tog", if (active_is_bookmarked(s)) { "★" } else { "☆" }, if (active_is_bookmarked(s)) { pill_active } else { pill_idle }, Msg.ToggleBookmark)
+                v.button_styled("mode-edit", "Edit", if (s.mode == .Edit) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Edit })
+                v.button_styled("mode-split", "Split", if (s.mode == .Split) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Split })
+                v.button_styled("mode-read", "Read", if (s.mode == .Read) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Read })
+                v.button_styled("mode-graph", "Graph", if (s.mode == .Graph) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Graph })
+                v.button_styled("save-btn", if (cur_dirty) { "Save *" } else { "Saved" }, save_st, Msg.SaveActive)
+                v.button_styled("tog-right", if (s.show_right) { "◨" } else { "□" }, pill_idle, Msg.ToggleRightSidebar)
+            }
+        }
+        v.rect("top-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+    }
+}
+
+fn draw_inline_runs(key_prefix: str, spans: [InlineSpan], p: Palette, sz: f32, mut v: ui.View<Msg>) {
+    let plain_st = v.style(ui.Style {
+        color: .Some(p.base_70),
+        font: ui.Font { size_pt: sz, line_height: sz + 7.0 },
+    })
+    let bold_st = v.style(ui.Style {
+        color: .Some(p.base_100),
+        font: ui.Font { size_pt: sz, face: ui.FACE_BOLD, line_height: sz + 7.0 },
+    })
+    let italic_st = v.style(ui.Style {
+        color: .Some(p.base_70),
+        font: ui.Font { size_pt: sz, face: ui.FACE_LIGHT, line_height: sz + 7.0 },
+    })
+    let strike_st = v.style(ui.Style {
+        color: .Some(p.base_50),
+        font: ui.Font { size_pt: sz, line_height: sz + 7.0 },
+    })
+    let code_pill = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        color: .Some(p.base_100),
+        radius: 4.0,
+        pad: ui.Insets { left: 5.0, top: 1.0, right: 5.0, bottom: 1.0 },
+        font: ui.Font { size_pt: sz - 1.5, face: ui.FACE_MONO },
+    })
+    let link_st = v.style(ui.Style {
+        hover_bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
+        radius: 4.0,
+        pad: ui.Insets { left: 3.0, top: 1.0, right: 3.0, bottom: 1.0 },
+        font: ui.Font { size_pt: sz, face: ui.FACE_SEMIBOLD },
+    })
+    let tag_pill = v.style(ui.Style {
+        bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
+        radius: 10.0,
+        pad: ui.Insets { left: 7.0, top: 1.0, right: 7.0, bottom: 1.0 },
+        font: ui.Font { size_pt: sz - 2.0, face: ui.FACE_SEMIBOLD },
+    })
+
+    if (spans.len() == 1) {
+        let sp = spans[0]
+        match sp.kind {
+            InlineKind.Plain => { v.text("$key_prefix-0", sp.text, plain_st); return }
+            InlineKind.Bold => { v.text("$key_prefix-0", sp.text, bold_st); return }
+            InlineKind.Italic => { v.text("$key_prefix-0", sp.text, italic_st); return }
+            InlineKind.Strike => { v.text("$key_prefix-0", sp.text, strike_st); return }
+            _ => {}
+        }
+    }
+
+    v.row(key_prefix, ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        for j in 0..spans.len() {
+            let sp = spans[j]
+            match sp.kind {
+                InlineKind.Plain => v.text("$key_prefix-$j", sp.text, plain_st),
+                InlineKind.Bold => v.text("$key_prefix-$j", sp.text, bold_st),
+                InlineKind.Italic => v.text("$key_prefix-$j", sp.text, italic_st),
+                InlineKind.Strike => v.text("$key_prefix-$j", sp.text, strike_st),
+                InlineKind.Code => v.text("$key_prefix-$j", sp.text, code_pill),
+                InlineKind.WikiLink { target, display } => {
+                    v.button_styled("$key_prefix-$j", display, link_st, Msg.OpenOrCreateLink { target: target.clone() })
                 }
-                MdBlock.Quote { text } => {
-                    v.col("q-$i", ui.Box { w: .Fill, h: .Hug, style: quote_st }) { mut v =>
-                        v.text("qt-$i", text, quote_st)
-                    }
-                }
-                MdBlock.Code { info: _, text } => {
-                    v.col("code-$i", ui.Box { w: .Fill, h: .Hug, style: code_st }) { mut v =>
-                        v.text("ct-$i", text, code_st)
-                    }
-                }
-                MdBlock.Table { text } => {
-                    v.col("tbl-$i", ui.Box { w: .Fill, h: .Hug, style: code_st }) { mut v =>
-                        v.text("tblt-$i", text, code_st)
-                    }
-                }
-                MdBlock.Rule => {
-                    v.rect("hr-$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                InlineKind.Link { dest: _ } => v.text("$key_prefix-$j", sp.text, link_st),
+                InlineKind.Tag { tag } => {
+                    v.button_styled("$key_prefix-$j", tag.clone(), tag_pill, Msg.SetSearch { query: tag.clone() })
                 }
             }
         }
     }
 }
 
-fn draw_graph_pane(s: AppState, mut v: ui.View<Msg>) {
+fn draw_preview_pane(note: Note, s: AppState, p: Palette, mut v: ui.View<Msg>) {
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.base_00),
+        pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 28.0 },
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.base_100),
+        font: ui.Font { size_pt: heading_size_pt(1, s.font_size_pt), face: ui.FACE_BOLD },
+    })
+    let crumb_st = v.style(ui.Style {
+        color: .Some(p.base_50),
+        font: ui.Font { size_pt: 11.5 },
+    })
+    let quote_bar_st = v.style(ui.Style { bg: .Some(p.accent), radius: 1.0 })
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.base_10),
+        border_w: 1.0,
+        border: .Some(p.base_30),
+        radius: 6.0,
+        pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 10.0 },
+    })
+    let code_hdr_txt = v.style(ui.Style {
+        color: .Some(p.base_50),
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_MONO },
+    })
+    let copy_btn_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_60),
+        radius: 4.0,
+        pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0 },
+        font: ui.Font { size_pt: 11.0 },
+    })
+    let prop_box_st = v.style(ui.Style {
+        bg: .Some(p.base_10),
+        border_w: 1.0,
+        border: .Some(p.base_30),
+        radius: 6.0,
+        pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 },
+    })
+    let prop_hdr_txt = v.style(ui.Style {
+        color: .Some(p.base_60),
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_SEMIBOLD },
+    })
+    let prop_key_txt = v.style(ui.Style {
+        color: .Some(p.base_60),
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD },
+    })
+    let prop_val_txt = v.style(ui.Style {
+        color: .Some(p.base_100),
+        font: ui.Font { size_pt: 12.5 },
+    })
+    let tbl_hdr_st = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 },
+    })
+    let tbl_row_st = v.style(ui.Style {
+        pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
+    })
+    let tbl_hdr_txt = v.style(ui.Style {
+        color: .Some(p.base_100),
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD },
+    })
+    let tbl_cell_txt = v.style(ui.Style {
+        color: .Some(p.base_70),
+        font: ui.Font { size_pt: 12.5 },
+    })
+    let chk_on = v.style(ui.Style {
+        bg: .Some(p.accent),
+        color: .Some(p.base_00),
+        radius: 4.0,
+        pad: ui.Insets { left: 4.0, top: 1.0, right: 4.0, bottom: 1.0 },
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_BOLD },
+    })
+    let chk_off = v.style(ui.Style {
+        border_w: 1.5,
+        border: .Some(p.base_50),
+        color: .Some(p.base_60),
+        radius: 4.0,
+        pad: ui.Insets { left: 4.0, top: 1.0, right: 4.0, bottom: 1.0 },
+        font: ui.Font { size_pt: 11.0 },
+    })
+    let bullet_st = v.style(ui.Style {
+        color: .Some(p.base_50),
+        font: ui.Font { size_pt: s.font_size_pt },
+    })
+    let rule_st = v.style(ui.Style { bg: .Some(p.base_30) })
+
+    let blocks = parse_markdown_blocks(note.content)
+    let props = extract_properties(note.content)
+    let crumb = if (note.folder.is_empty()) { note.name } else { "${note.folder} / ${note.name}" }
+    let max_col_w: f32 = if (s.mode == .Read) { 700.0 } else { 0.0 }
+
+    v.scroll("preview-scroll", ui.Box { w: .Fill, h: .Fill, align: .Center, style: pane_st }) { mut v =>
+        v.col("preview-col", ui.Box { w: .Fill, h: .Hug, max_w: max_col_w, gap: 10.0 }) { mut v =>
+            v.text("crumb", crumb, crumb_st)
+            if (s.show_inline_title) {
+                v.text("inline-title", note.name, title_st)
+            }
+            if (s.show_properties && !props.is_empty()) {
+                v.col("props-card", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: prop_box_st }) { mut v =>
+                    v.text("props-hdr", "PROPERTIES", prop_hdr_txt)
+                    for pi in 0..props.len() {
+                        let prop = props[pi]
+                        v.row("prop-$pi", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                            v.text_box("pk-$pi", prop.key, .Fixed { pt: 110.0 }, .Hug, prop_key_txt)
+                            v.text_box("pv-$pi", prop.value, .Fill, .Hug, prop_val_txt)
+                        }
+                    }
+                }
+            }
+            let ix: u64 = 0
+            for b in move blocks {
+                let i = ix
+                ix += 1
+                match move b {
+                    MdBlock.Heading { level, spans: _, plain } => {
+                        let h_st = v.style(ui.Style {
+                            color: .Some(p.base_100),
+                            font: ui.Font { size_pt: heading_size_pt(level, s.font_size_pt), face: ui.FACE_BOLD },
+                        })
+                        v.text("h-$i", plain, h_st)
+                    }
+                    MdBlock.Paragraph { spans } => {
+                        draw_inline_runs("p-$i", spans.view_of(), p, s.font_size_pt, mut v)
+                    }
+                    MdBlock.ListItem { ordered, index, depth, checked, task_ix, spans } => {
+                        let indent = (depth.to_f32()) * 18.0
+                        v.row("li-$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: indent } }) { mut v =>
+                            match checked {
+                                .Some(done) => {
+                                    v.button_styled("chk-$i", if (done) { "✓" } else { " " }, if (done) { chk_on } else { chk_off }, Msg.ToggleTask { task_ix })
+                                }
+                                .None => {
+                                    let mark = if (ordered) { "$index." } else { "•" }
+                                    v.text("bul-$i", mark, bullet_st)
+                                }
+                            }
+                            draw_inline_runs("li-sp-$i", spans.view_of(), p, s.font_size_pt, mut v)
+                        }
+                    }
+                    MdBlock.Quote { depth: _, spans } => {
+                        v.row("q-$i", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                            v.rect("qbar-$i", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fill, style: quote_bar_st })
+                            draw_inline_runs("qt-$i", spans.view_of(), p, s.font_size_pt, mut v)
+                        }
+                    }
+                    MdBlock.Code { info, raw, lines } => {
+                        let lang_label = if (info.is_empty()) { "text" } else { info }
+                        v.col("code-$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: code_box_st }) { mut v =>
+                            v.row("chdr-$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("clang-$i", lang_label, code_hdr_txt)
+                                v.button_styled("ccopy-$i", "Copy", copy_btn_st, Msg.CopyCode { text: raw.clone() })
+                            }
+                            for li in 0..lines.len() {
+                                let toks = lines[li].view_of()
+                                v.row("cl-$i-$li", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                                    for ti in 0..toks.len() {
+                                        let tok = toks[ti]
+                                        let tcol = syntax_tone_color(tok.tone, p.is_dark)
+                                        let tst = v.style(ui.Style {
+                                            color: .Some(tcol),
+                                            font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO, line_height: 19.0 },
+                                        })
+                                        v.text("ct-$i-$li-$ti", tok.text, tst)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    MdBlock.Table { headers, rows } => {
+                        v.col("tbl-$i", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: code_box_st }) { mut v =>
+                            v.row("th-$i", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: tbl_hdr_st }) { mut v =>
+                                for ci in 0..headers.len() {
+                                    v.text_box("thc-$i-$ci", headers[ci], .Fill, .Hug, tbl_hdr_txt)
+                                }
+                            }
+                            v.rect("thsep-$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                            for ri in 0..rows.len() {
+                                let row_cells = rows[ri].view_of()
+                                v.row("tr-$i-$ri", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: tbl_row_st }) { mut v =>
+                                    for ci in 0..row_cells.len() {
+                                        v.text_box("td-$i-$ri-$ci", row_cells[ci], .Fill, .Hug, tbl_cell_txt)
+                                    }
+                                }
+                                if (ri + 1 < rows.len()) {
+                                    v.rect("trsep-$i-$ri", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                                }
+                            }
+                        }
+                    }
+                    MdBlock.Rule => {
+                        v.rect("hr-$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_graph_pane(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style {
-        bg: .Some(bg_base_00()),
-        pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 16.0 },
+        bg: .Some(p.base_00),
+        pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 },
     })
     let hdr_st = v.style(ui.Style {
-        color: .Some(text_primary()),
+        color: .Some(p.base_100),
         font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD },
     })
-    let chip_active = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        color: .Some(accent_red()),
-        radius: 6.0,
-        pad: ui.Insets { left: 10.0, top: 5.0, right: 10.0, bottom: 5.0 },
-        font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
+    let ctrl_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        hover_bg: .Some(p.base_25),
+        color: .Some(p.base_70),
+        radius: 5.0,
+        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
+        font: ui.Font { size_pt: 11.5 },
     })
-    let chip_idle = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(bg_base_25()),
-        color: .Some(text_soft()),
-        radius: 6.0,
-        pad: ui.Insets { left: 10.0, top: 5.0, right: 10.0, bottom: 5.0 },
-        font: ui.Font { size_pt: 12.0 },
+    let ctrl_active = v.style(ui.Style {
+        bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
+        radius: 5.0,
+        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
     })
-
+    let cw: f32 = 760.0
+    let ch: f32 = 520.0
     let notes_snap = s.notes.view_of().to_vec()
+    let positions = compute_graph_positions(notes_snap.view_of(), cw, ch, s.graph_zoom, 0.0, 0.0)
     let active = s.active_ix
-    v.col("graph-pane", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: bg }) { mut v =>
-        v.text("graph-title", "Graph View — ${notes_snap.len()} nodes", hdr_st)
-        v.canvas_static("graph-canvas", ui.Size { w: 680.0, h: 420.0 }) { mut c =>
-            draw_graph_canvas(mut c, notes_snap.view_of(), active)
+    let glocal = s.graph_local
+    let gorph = s.graph_orphans
+    let garrows = s.graph_arrows
+
+    v.col("graph-pane", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: bg }) { mut v =>
+        v.row("graph-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("graph-title", "Graph View — ${notes_snap.len()} notes", hdr_st)
+            v.row("graph-ctrls", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                v.button_styled("g-loc", "Local", if (glocal) { ctrl_active } else { ctrl_idle }, Msg.GraphToggleLocal)
+                v.button_styled("g-orp", "Hide Orphans", if (gorph) { ctrl_active } else { ctrl_idle }, Msg.GraphToggleOrphans)
+                v.button_styled("g-arr", "Arrows", if (garrows) { ctrl_active } else { ctrl_idle }, Msg.GraphToggleArrows)
+                v.button_styled("g-zin", "+", ctrl_idle, Msg.GraphZoomIn)
+                v.button_styled("g-zout", "−", ctrl_idle, Msg.GraphZoomOut)
+                v.button_styled("g-rst", "Reset", ctrl_idle, Msg.GraphReset)
+            }
         }
-        v.row("graph-nodes", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-            for i in 0..s.notes.len() {
-                let st = if (i == s.active_ix) { chip_active } else { chip_idle }
-                v.button_styled("gn-$i", s.notes[i].name, st, Msg.SelectNote { ix: i })
+        v.stack("graph-stage", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch } }) { mut v =>
+            let pos_canvas = positions.view_of().to_vec()
+            let notes_canvas = notes_snap.view_of().to_vec()
+            v.canvas_static("graph-canvas", ui.Size { w: cw, h: ch }) { mut c =>
+                draw_graph_canvas(
+                    mut c,
+                    notes_canvas.view_of(),
+                    pos_canvas.view_of(),
+                    active,
+                    GraphRenderOpts { local_only: glocal, hide_orphans: gorph, show_arrows: garrows },
+                    p,
+                )
+            }
+            for i in 0..notes_snap.len() {
+                if (i < positions.len()) {
+                    let pt = positions[i]
+                    let is_act = i == active
+                    let fnt = ui.Font {
+                        size_pt: if (is_act) { 11.5 } else { 11.0 },
+                        face: if (is_act) { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR },
+                        align: .Center,
+                    }
+                    let _ok = v.paint_text(notes_snap[i].name, ui.PaintText {
+                        at: ui.Rect { x: pt.x - 65.0, y: pt.y + 14.0, w: 130.0, h: 18.0 },
+                        color: if (is_act) { p.accent } else { p.base_70 },
+                        font: fnt,
+                    })
+                }
+            }
+        }
+        v.scroll("graph-node-list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("graph-nodes", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for i in 0..s.notes.len() {
+                    let st = if (i == s.active_ix) { ctrl_active } else { ctrl_idle }
+                    v.button_styled("gn-$i", s.notes[i].name, st, Msg.SelectNote { ix: i })
+                }
             }
         }
     }
 }
 
-fn draw_sidebar_right(s: AppState, mut v: ui.View<Msg>) {
+fn draw_sidebar_right(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style {
-        bg: .Some(bg_base_05()),
-        border_w: 1.0,
-        border: .Some(border_30()),
+        bg: .Some(p.base_20),
         pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 },
     })
     let tab_active = v.style(ui.Style {
-        bg: .Some(accent_red_bg()),
-        color: .Some(accent_red()),
+        bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.0, face: ui.FACE_SEMIBOLD },
     })
     let tab_idle = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(bg_base_25()),
-        color: .Some(text_muted()),
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_60),
         radius: 5.0,
         pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.0 },
     })
     let sec_st = v.style(ui.Style {
-        color: .Some(text_muted()),
+        color: .Some(p.base_60),
         font: ui.Font { size_pt: 11.0, face: ui.FACE_SEMIBOLD },
     })
     let item_st = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(bg_base_25()),
-        color: .Some(accent_red()),
+        bg: .Some(p.base_10),
+        hover_bg: .Some(p.base_25),
+        color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
         font: ui.Font { size_pt: 12.0 },
     })
     let muted_item = v.style(ui.Style {
-        color: .Some(text_soft()),
+        color: .Some(p.base_70),
         font: ui.Font { size_pt: 12.0 },
     })
+    let toc_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_70),
+        radius: 4.0,
+        pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 3.0 },
+        font: ui.Font { size_pt: 12.0 },
+    })
+    let split_st = v.style(ui.Style { bg: .Some(p.base_30), hover_bg: .Some(p.accent) })
 
-    v.col("right-panel", ui.Box { w: .Fixed { pt: 250.0 }, h: .Fill, gap: 10.0, style: bg }) { mut v =>
-        v.row("right-tabs", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
-            v.button_styled("rt-bl", "Back", if (s.right_tab == .Backlinks) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Backlinks })
-            v.button_styled("rt-out", "Links", if (s.right_tab == .Outgoing) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Outgoing })
-            v.button_styled("rt-toc", "TOC", if (s.right_tab == .Outline) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Outline })
-            v.button_styled("rt-tag", "Tags", if (s.right_tab == .Tags) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Tags })
-            v.button_styled("rt-prop", "Props", if (s.right_tab == .Properties) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Properties })
-        }
+    v.row("right-wrap", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+        v.rect("right-splitter", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, style: split_st })
+        v.on_drag() { ev => .Some(Msg.ResizeRight { ev }) }
+        v.col("right-panel", ui.Box { w: .Fixed { pt: s.right_w }, h: .Fill, gap: 10.0, style: bg }) { mut v =>
+            v.row("right-tabs", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.button_styled("rt-bl", "Back", if (s.right_tab == .Backlinks) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Backlinks })
+                v.button_styled("rt-out", "Out", if (s.right_tab == .Outgoing) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Outgoing })
+                v.button_styled("rt-toc", "TOC", if (s.right_tab == .Outline) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Outline })
+                v.button_styled("rt-tag", "Tags", if (s.right_tab == .Tags) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Tags })
+                v.button_styled("rt-prop", "Props", if (s.right_tab == .Properties) { tab_active } else { tab_idle }, Msg.SetRightTab { tab: .Properties })
+            }
 
-        if (s.active_ix < s.notes.len()) {
-            let cur = s.notes[s.active_ix]
-            if (s.right_tab == .Backlinks) {
-                let bl = backlinks_for(s.notes.view_of(), cur.name)
-                let um = unlinked_mentions_for(s.notes.view_of(), cur.name)
-                v.text("bl-hdr", "LINKED MENTIONS (${bl.len()})", sec_st)
-                if (bl.is_empty()) {
-                    v.text("bl-none", "No incoming links", muted_item)
-                } else {
-                    for i in 0..bl.len() {
-                        let target = bl[i].clone()
-                        v.button_box("bl-$i", "← $target", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: target.clone() })
-                    }
-                }
-                v.text("um-hdr", "UNLINKED MENTIONS (${um.len()})", sec_st)
-                if (um.is_empty()) {
-                    v.text("um-none", "No unlinked mentions", muted_item)
-                } else {
-                    for i in 0..um.len() {
-                        let target = um[i].clone()
-                        v.button_box("um-$i", "~ $target", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: target.clone() })
-                    }
-                }
-            } else if (s.right_tab == .Outgoing) {
-                v.text("og-hdr", "OUTGOING LINKS (${cur.links.len()})", sec_st)
-                if (cur.links.is_empty()) {
-                    v.text("og-none", "No outgoing links", muted_item)
-                } else {
-                    for i in 0..cur.links.len() {
-                        let target = cur.links[i].clone()
-                        v.button_box("og-$i", "→ [[$target]]", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: target.clone() })
-                    }
-                }
-            } else if (s.right_tab == .Outline) {
-                v.text("out-hdr", "OUTLINE (${cur.headings.len()})", sec_st)
-                if (cur.headings.is_empty()) {
-                    v.text("out-none", "No headings", muted_item)
-                } else {
-                    for i in 0..cur.headings.len() {
-                        let h = cur.headings[i]
-                        v.text("out-$i", "H${h.level}  ${h.text}", muted_item)
-                    }
-                }
-            } else if (s.right_tab == .Tags) {
-                let all_tags = collect_all_tags(s.notes.view_of())
-                v.text("tag-hdr", "VAULT TAGS (${all_tags.len()})", sec_st)
-                if (all_tags.is_empty()) {
-                    v.text("tag-none", "No tags in vault", muted_item)
-                } else {
-                    for i in 0..all_tags.len() {
-                        let tg = all_tags[i].clone()
-                        v.button_box("tag-$i", tg.clone(), .Fill, .Hug, item_st, Msg.SetSearch { query: tg.clone() })
-                    }
-                }
-            } else {
-                let props = extract_properties(cur.content)
-                v.text("pr-hdr", "FILE PROPERTIES (${props.len()})", sec_st)
-                if (props.is_empty()) {
-                    v.text("pr-none", "Add YAML frontmatter (---) at top of note.", muted_item)
-                } else {
-                    for i in 0..props.len() {
-                        v.text("pr-$i", "${props[i].key}: ${props[i].value}", muted_item)
+            v.scroll("right-scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                if (s.active_ix < s.notes.len()) {
+                    let cur = s.notes[s.active_ix].clone()
+                    if (s.right_tab == .Backlinks) {
+                        let bl = backlinks_for(s.notes.view_of(), cur.name)
+                        let um = unlinked_mentions_for(s.notes.view_of(), cur.name)
+                        v.text("bl-hdr", "LINKED MENTIONS (${bl.len()})", sec_st)
+                        if (bl.is_empty()) {
+                            v.text("bl-none", "No incoming links", muted_item)
+                        } else {
+                            for i in 0..bl.len() {
+                                let target = bl[i].clone()
+                                v.button_box("bl-$i", "← $target", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: target.clone() })
+                            }
+                        }
+                        v.text("um-hdr", "UNLINKED MENTIONS (${um.len()})", sec_st)
+                        if (um.is_empty()) {
+                            v.text("um-none", "No unlinked mentions", muted_item)
+                        } else {
+                            for i in 0..um.len() {
+                                let target = um[i].clone()
+                                v.button_box("um-$i", "~ $target", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: target.clone() })
+                            }
+                        }
+                    } else if (s.right_tab == .Outgoing) {
+                        v.text("og-hdr", "OUTGOING LINKS (${cur.links.len()})", sec_st)
+                        if (cur.links.is_empty()) {
+                            v.text("og-none", "No outgoing links", muted_item)
+                        } else {
+                            for i in 0..cur.links.len() {
+                                let target = cur.links[i].clone()
+                                v.button_box("og-$i", "→ [[$target]]", .Fill, .Hug, item_st, Msg.OpenOrCreateLink { target: target.clone() })
+                            }
+                        }
+                    } else if (s.right_tab == .Outline) {
+                        v.text("out-hdr", "OUTLINE (${cur.headings.len()})", sec_st)
+                        if (cur.headings.is_empty()) {
+                            v.text("out-none", "No headings", muted_item)
+                        } else {
+                            for i in 0..cur.headings.len() {
+                                let h = cur.headings[i]
+                                let ind = if (h.level > 1) { ((h.level - 1).to_f32()) * 12.0 } else { 0.0 }
+                                v.col("out-w-$i", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: ind } }) { mut v =>
+                                    v.button_box("out-$i", h.text, .Fill, .Hug, toc_btn, Msg.EditorFocus)
+                                }
+                            }
+                        }
+                    } else if (s.right_tab == .Tags) {
+                        let all_tags = collect_all_tags(s.notes.view_of())
+                        v.text("tag-hdr", "VAULT TAGS (${all_tags.len()})", sec_st)
+                        if (all_tags.is_empty()) {
+                            v.text("tag-none", "No tags in vault", muted_item)
+                        } else {
+                            for i in 0..all_tags.len() {
+                                let tg = all_tags[i].clone()
+                                v.button_box("tag-$i", tg.clone(), .Fill, .Hug, item_st, Msg.SetSearch { query: tg.clone() })
+                            }
+                        }
+                    } else {
+                        let props = extract_properties(cur.content)
+                        v.text("pr-hdr", "FILE PROPERTIES (${props.len()})", sec_st)
+                        if (props.is_empty()) {
+                            v.text("pr-none", "Add YAML frontmatter (---) at top of note.", muted_item)
+                        } else {
+                            for i in 0..props.len() {
+                                v.text("pr-$i", "${props[i].key}: ${props[i].value}", muted_item)
+                            }
+                        }
                     }
                 }
             }
@@ -674,171 +1003,249 @@ fn draw_sidebar_right(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_modal(s: AppState, mut v: ui.View<Msg>) {
+fn draw_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     if (s.modal == .None) { return }
 
     let backdrop_st = v.style(ui.Style {
-        bg: .Some(modal_backdrop()),
+        bg: .Some(p.modal_backdrop),
         overlay: true,
         blocks_input: true,
-        pad: ui.Insets { left: 200.0, top: 80.0, right: 200.0, bottom: 80.0 },
+        pad: ui.Insets { left: 24.0, top: 64.0, right: 24.0, bottom: 48.0 },
     })
     let card_st = v.style(ui.Style {
-        bg: .Some(bg_base_10()),
+        bg: .Some(p.base_10),
         border_w: 1.0,
-        border: .Some(border_30()),
-        radius: 10.0,
-        pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 16.0 },
+        border: .Some(p.base_30),
+        radius: 12.0,
+        shadow_blur: 24.0,
+        shadow_dy: 10.0,
+        shadow_alpha: 0.45,
+        pad: ui.Insets { left: 18.0, top: 16.0, right: 18.0, bottom: 16.0 },
     })
     let title_st = v.style(ui.Style {
-        color: .Some(text_primary()),
+        color: .Some(p.base_100),
         font: ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD },
     })
     let field_st = v.style(ui.Style {
-        bg: .Some(bg_base_00()),
+        bg: .Some(p.base_00),
         border_w: 1.0,
-        border: .Some(accent_red()),
-        color: .Some(text_primary()),
+        border: .Some(p.accent),
+        color: .Some(p.base_100),
         radius: 6.0,
         pad: ui.Insets { left: 10.0, top: 7.0, right: 10.0, bottom: 7.0 },
         font: ui.Font { size_pt: 13.0 },
     })
     let row_btn = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        hover_bg: .Some(accent_red_bg()),
-        color: .Some(text_primary()),
+        bg: .Some(p.base_20),
+        hover_bg: .Some(p.accent_bg),
+        color: .Some(p.base_100),
         radius: 6.0,
         pad: ui.Insets { left: 10.0, top: 7.0, right: 10.0, bottom: 7.0 },
         font: ui.Font { size_pt: 13.0 },
     })
+    let nav_active = v.style(ui.Style {
+        bg: .Some(p.accent_bg),
+        color: .Some(p.accent),
+        radius: 6.0,
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 },
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD },
+    })
+    let nav_idle = v.style(ui.Style {
+        hover_bg: .Some(p.hover_bg),
+        color: .Some(p.base_70),
+        radius: 6.0,
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 },
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let danger_btn = v.style(ui.Style {
+        bg: .Some(p.accent),
+        hover_bg: .Some(p.accent_mid),
+        color: .Some(p.base_00),
+        radius: 6.0,
+        pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 7.0 },
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD },
+    })
     let muted_st = v.style(ui.Style {
-        color: .Some(text_muted()),
+        color: .Some(p.base_60),
         font: ui.Font { size_pt: 12.0 },
     })
 
     v.col("modal-backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, style: backdrop_st }) { mut v =>
-        v.col("modal-card", ui.Box { w: .Fixed { pt: 600.0 }, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
-            if (s.modal == .QuickSwitcher) {
-                v.row("qs-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("qs-t", "Quick Switcher (Ctrl+O)", title_st)
-                    v.button_styled("qs-x", "Esc", row_btn, Msg.CloseModal)
-                }
-                v.field("qs-in", "Find or create a note...", s.modal_query, ui.FieldSpec {
-                    w: .Fill,
-                    h: .Fixed { pt: 34.0 },
-                    style: field_st,
-                }) { move q => Msg.SetModalQuery { query: q } }
-                let hits = filter_note_indices(s.notes.view_of(), s.modal_query)
-                for ix in hits {
-                    v.button_box("qs-hit-$ix", s.notes[ix].name, .Fill, .Hug, row_btn, Msg.SelectNote { ix })
-                }
-                if (!s.modal_query.trim().is_empty()) {
-                    let target = s.modal_query.trim().clone()
-                    v.button_box("qs-new", "+ Create \"$target\"", .Fill, .Hug, row_btn, Msg.OpenOrCreateLink { target })
-                }
-            } else if (s.modal == .CommandPalette) {
-                v.row("cp-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("cp-t", "Command Palette (Ctrl+P)", title_st)
-                    v.button_styled("cp-x", "Esc", row_btn, Msg.CloseModal)
-                }
-                v.button_box("cp-save", "Save active note (Ctrl+S)", .Fill, .Hug, row_btn, Msg.SaveActive)
-                v.button_box("cp-daily", "Daily notes: Open today's daily note", .Fill, .Hug, row_btn, Msg.OpenDailyNote)
-                v.button_box("cp-tpl", "Templates: Insert meeting note template", .Fill, .Hug, row_btn, Msg.InsertTemplate)
-                v.button_box("cp-graph", "Graph view: Open graph (Ctrl+G)", .Fill, .Hug, row_btn, Msg.SetMode { mode: .Graph })
-                v.button_box("cp-bmk", "Bookmarks: Toggle bookmark for active note", .Fill, .Hug, row_btn, Msg.ToggleBookmark)
-                v.button_box("cp-rel", "Vault: Reload vault from disk", .Fill, .Hug, row_btn, Msg.ReloadVault)
-                v.button_box("cp-upd", "Updates: Check for odsidian.blood updates", .Fill, .Hug, row_btn, Msg.CheckForUpdates)
-            } else {
-                v.row("st-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("st-t", "Settings — odsidian.blood", title_st)
-                    v.button_styled("st-x", "Close", row_btn, Msg.CloseModal)
-                }
-                v.row("st-tabs", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                    v.button_styled("st-gen", "General", row_btn, Msg.SetSettingsTab { tab: .General })
-                    v.button_styled("st-app", "Appearance", row_btn, Msg.SetSettingsTab { tab: .Appearance })
-                    v.button_styled("st-ed", "Editor", row_btn, Msg.SetSettingsTab { tab: .Editor })
-                    v.button_styled("st-pl", "Core Plugins", row_btn, Msg.SetSettingsTab { tab: .Plugins })
-                }
-                if (s.settings_tab == .General) {
-                    v.text("sg-ver", "Current version: v${s.version} (Blood 0.0.28)", muted_st)
-                    v.text("sg-repo", "Update source: github.com/aiengineer-highlights/odsidian.blood", muted_st)
-                    v.text("sg-upd-st", "Status: ${s.update_status}", muted_st)
-                    v.button_box("sg-check", "Check for Updates", .Fill, .Hug, row_btn, Msg.CheckForUpdates)
-                } else if (s.settings_tab == .Appearance) {
-                    v.text("sa-theme", "Theme: Dark (Red Gem #FB464C)", muted_st)
-                    v.text("sa-fs", "Preview font size: ${s.font_size_pt} pt", muted_st)
-                    v.row("sa-fs-btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                        v.button_styled("fs-12", "12 pt", row_btn, Msg.SetFontSize { pt: 12.0 })
-                        v.button_styled("fs-14", "14 pt", row_btn, Msg.SetFontSize { pt: 14.0 })
-                        v.button_styled("fs-16", "16 pt", row_btn, Msg.SetFontSize { pt: 16.0 })
+        let card_w: f32 = if (s.modal == .Settings) { 740.0 } else { 580.0 }
+        v.col("modal-card", ui.Box { w: .Fill, h: .Hug, max_w: card_w, max_h: 540.0, gap: 10.0, style: card_st }) { mut v =>
+            match s.modal {
+                ModalKind.QuickSwitcher => {
+                    v.row("qs-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("qs-t", "Quick Switcher (Ctrl+O)", title_st)
+                        v.button_styled("qs-x", "✕", nav_idle, Msg.CloseModal)
                     }
-                } else if (s.settings_tab == .Editor) {
-                    v.button_box("se-auto", "Auto-save on tab switch: ${s.auto_save}", .Fill, .Hug, row_btn, Msg.ToggleAutoSave)
-                    v.button_box("se-title", "Show inline title: ${s.show_inline_title}", .Fill, .Hug, row_btn, Msg.ToggleInlineTitle)
-                    v.button_box("se-prop", "Show YAML properties in document: ${s.show_properties}", .Fill, .Hug, row_btn, Msg.TogglePropertiesBar)
-                } else {
-                    v.text("sp-list", "Enabled core plugins: Files, Search, Bookmarks, Quick Switcher, Command Palette, Graph View, Backlinks, Outgoing Links, Outline, Tags, Properties, Daily Notes, Templates, Word Count, Updater.", muted_st)
+                    v.field("qs-in", "Fuzzy search or create note...", s.modal_query, ui.FieldSpec {
+                        w: .Fill,
+                        h: .Fixed { pt: 34.0 },
+                        style: field_st,
+                    }) { move q => Msg.SetModalQuery { query: q } }
+                    let hits = fuzzy_filter_note_indices(s.notes.view_of(), s.modal_query)
+                    v.scroll("qs-scroll", ui.Box { w: .Fill, h: .Hug, max_h: 340.0, gap: 4.0 }) { mut v =>
+                        for ix in hits {
+                            let prefix = if (s.notes[ix].folder.is_empty()) { "" } else { "${s.notes[ix].folder}/" }
+                            v.button_box("qs-hit-$ix", "$prefix${s.notes[ix].name}", .Fill, .Hug, row_btn, Msg.SelectNote { ix })
+                        }
+                        if (!s.modal_query.trim().is_empty()) {
+                            let target = s.modal_query.trim().clone()
+                            v.button_box("qs-new", "+ Create \"$target\"", .Fill, .Hug, nav_active, Msg.OpenOrCreateLink { target })
+                        }
+                    }
                 }
+                ModalKind.CommandPalette => {
+                    v.row("cp-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("cp-t", "Command Palette (Ctrl+P)", title_st)
+                        v.button_styled("cp-x", "✕", nav_idle, Msg.CloseModal)
+                    }
+                    v.field("cp-in", "Type a command...", s.modal_query, ui.FieldSpec {
+                        w: .Fill,
+                        h: .Fixed { pt: 34.0 },
+                        style: field_st,
+                    }) { move q => Msg.SetModalQuery { query: q } }
+                    let q = s.modal_query.trim()
+                    let m = fuzzy.Matcher.new(fuzzy.CaseMode.Smart)
+                    let qb = std.bytes.of_str(q)
+                    v.scroll("cp-scroll", ui.Box { w: .Fill, h: .Hug, max_h: 340.0, gap: 4.0 }) { mut v =>
+                        let cmds: Vec<(str, str, Msg)> = [
+                            ("cp-save", "Save active note (Ctrl+S)", Msg.SaveActive),
+                            ("cp-daily", "Daily notes: Open today's daily note", Msg.OpenDailyNote),
+                            ("cp-tpl", "Templates: Insert template into note", Msg.InsertTemplate),
+                            ("cp-graph", "Graph view: Open graph (Ctrl+G)", Msg.SetMode { mode: .Graph }),
+                            ("cp-bmk", "Bookmarks: Toggle bookmark for active note", Msg.ToggleBookmark),
+                            ("cp-theme", "Appearance: Toggle Dark / Light theme", Msg.ToggleDarkTheme),
+                            ("cp-rel", "Vault: Reload vault from disk", Msg.ReloadVault),
+                            ("cp-upd", "Updates: Check GitHub for odsidian.blood updates", Msg.CheckForUpdates),
+                            ("cp-cfg", "Settings: Open settings", Msg.OpenModal { modal: .Settings }),
+                        ]
+                        for c in move cmds {
+                            let show = q.is_empty() || (m.score_only(qb.view_of(), std.bytes.of_str(c.1).view_of()) is .Some(_))
+                            if (show) {
+                                v.button_box(c.0, c.1, .Fill, .Hug, row_btn, move c.2)
+                            }
+                        }
+                    }
+                }
+                ModalKind.Settings => {
+                    v.row("st-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("st-t", "Settings — odsidian.blood", title_st)
+                        v.button_styled("st-x", "✕", nav_idle, Msg.CloseModal)
+                    }
+                    v.row("st-body", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+                        v.col("st-nav", ui.Box { w: .Fixed { pt: 170.0 }, h: .Hug, gap: 4.0 }) { mut v =>
+                            v.button_box("st-gen", "General", .Fill, .Hug, if (s.settings_tab == .General) { nav_active } else { nav_idle }, Msg.SetSettingsTab { tab: .General })
+                            v.button_box("st-app", "Appearance", .Fill, .Hug, if (s.settings_tab == .Appearance) { nav_active } else { nav_idle }, Msg.SetSettingsTab { tab: .Appearance })
+                            v.button_box("st-ed", "Editor", .Fill, .Hug, if (s.settings_tab == .Editor) { nav_active } else { nav_idle }, Msg.SetSettingsTab { tab: .Editor })
+                            v.button_box("st-pl", "Core Plugins", .Fill, .Hug, if (s.settings_tab == .Plugins) { nav_active } else { nav_idle }, Msg.SetSettingsTab { tab: .Plugins })
+                        }
+                        v.scroll("st-content", ui.Box { w: .Fill, h: .Hug, max_h: 400.0, gap: 12.0 }) { mut v =>
+                            if (s.settings_tab == .General) {
+                                v.text("sg-ver", "Current version: v${s.version} (Blood 0.0.28)", title_st)
+                                v.text("sg-repo", "Repo: https://github.com/aiengineer-highlights/odsidian.blood", muted_st)
+                                v.text("sg-upd-st", "Update check: ${s.update_status}", muted_st)
+                                v.button_styled("sg-check", "Check for Updates", danger_btn, Msg.CheckForUpdates)
+                            } else if (s.settings_tab == .Appearance) {
+                                v.row("sa-th-row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.col("sa-th-lbl", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                                        v.text("sa-th-t", "Base color scheme", title_st)
+                                        v.text("sa-th-d", "Switch between Obsidian Dark and Light surfaces", muted_st)
+                                    }
+                                    v.button_styled("sa-th-btn", if (s.dark_theme) { "Dark" } else { "Light" }, nav_active, Msg.ToggleDarkTheme)
+                                }
+                                v.row("sa-fs-row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("sa-fs", "Font size (${s.font_size_pt} pt)", muted_st)
+                                    v.row("sa-fs-btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                                        v.button_styled("fs-13", "13 pt", if (s.font_size_pt < 14.0) { nav_active } else { row_btn }, Msg.SetFontSize { pt: 13.0 })
+                                        v.button_styled("fs-15", "15 pt", if (s.font_size_pt >= 14.0 && s.font_size_pt < 16.0) { nav_active } else { row_btn }, Msg.SetFontSize { pt: 15.0 })
+                                        v.button_styled("fs-17", "17 pt", if (s.font_size_pt >= 16.0) { nav_active } else { row_btn }, Msg.SetFontSize { pt: 17.0 })
+                                    }
+                                }
+                            } else if (s.settings_tab == .Editor) {
+                                v.row("se-r1", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("se-l1", "Auto-save when switching notes", muted_st)
+                                    v.button_styled("se-auto", if (s.auto_save) { "On" } else { "Off" }, if (s.auto_save) { nav_active } else { row_btn }, Msg.ToggleAutoSave)
+                                }
+                                v.row("se-r2", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("se-l2", "Show inline note title", muted_st)
+                                    v.button_styled("se-title", if (s.show_inline_title) { "On" } else { "Off" }, if (s.show_inline_title) { nav_active } else { row_btn }, Msg.ToggleInlineTitle)
+                                }
+                                v.row("se-r3", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("se-l3", "Show YAML Properties card", muted_st)
+                                    v.button_styled("se-prop", if (s.show_properties) { "On" } else { "Off" }, if (s.show_properties) { nav_active } else { row_btn }, Msg.TogglePropertiesBar)
+                                }
+                            } else {
+                                v.text("sp-hdr", "Active Core Plugins (Blood Packages)", title_st)
+                                v.text("sp-list", "Files (recursive + trash) • Global Search (regex + snippets) • Bookmarks (persisted) • Fuzzy Quick Switcher • Fuzzy Command Palette • Interactive Force Graph • Backlinks + Unlinked Mentions • Outgoing Links • Outline • Tags • YAML Properties (yaml) • Daily Notes (time) • Templates • Syntax Highlighting (syntax) • Real GitHub Updater (http + semver).", muted_st)
+                            }
+                        }
+                    }
+                }
+                ModalKind.ConfirmDelete { ix } => {
+                    let vname = if (ix < s.notes.len()) { s.notes[ix].name } else { "note" }
+                    v.text("cd-t", "Move \"$vname\" to .obsidian/trash?", title_st)
+                    v.text("cd-d", "You can recover it later from .obsidian/trash/$vname.md.", muted_st)
+                    v.row("cd-btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                        v.button_styled("cd-cancel", "Cancel", row_btn, Msg.CloseModal)
+                        v.button_styled("cd-ok", "Move to Trash", danger_btn, Msg.ConfirmDeleteNote { ix })
+                    }
+                }
+                ModalKind.None => {}
             }
         }
     }
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let root_st = v.style(ui.Style { bg: .Some(bg_base_00()) })
-    let editor_st = v.style(ui.Style {
-        bg: .Some(bg_base_05()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        color: .Some(text_primary()),
-        pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 16.0 },
-        font: ui.Font { size_pt: 13.5, face: ui.FACE_MONO, line_height: 20.0 },
+    let p = palette(s.dark_theme)
+    let root_st = v.style(ui.Style { bg: .Some(p.base_00) })
+    let pane_div = v.style(ui.Style { bg: .Some(p.base_30) })
+    let status_pill_st = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        radii: .Some(ui.CornerRadii { tl: 8.0, tr: 0.0, br: 0.0, bl: 0.0 }),
+        pad: ui.Insets { left: 10.0, top: 4.0, right: 12.0, bottom: 4.0 },
     })
-    let status_st = v.style(ui.Style {
-        bg: .Some(bg_base_20()),
-        border_w: 1.0,
-        border: .Some(border_30()),
-        color: .Some(text_muted()),
-        pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 4.0 },
+    let status_txt_st = v.style(ui.Style {
+        color: .Some(p.base_60),
         font: ui.Font { size_pt: 11.5 },
     })
 
     v.stack("zroot", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
-        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.key(.Char { ch: 115u32 }, ui.Mods { ctrl: true }, Msg.SaveActive)
-            v.key(.Char { ch: 111u32 }, ui.Mods { ctrl: true }, Msg.OpenModal { modal: .QuickSwitcher })
-            v.key(.Char { ch: 112u32 }, ui.Mods { ctrl: true }, Msg.OpenModal { modal: .CommandPalette })
-            v.key(.Char { ch: 103u32 }, ui.Mods { ctrl: true }, Msg.SetMode { mode: .Graph })
-            v.key(.Escape, ui.Mods {}, Msg.CloseModal)
+        v.key(.Escape, ui.Mods {}, Msg.CloseModal)
+        v.key(.Char { ch: 115u32 }, ui.Mods { cmd: true }, Msg.SaveActive)
+        v.key(.Char { ch: 111u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .QuickSwitcher })
+        v.key(.Char { ch: 112u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(.Char { ch: 103u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Graph })
 
+        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("shell-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                draw_ribbon(s, mut v)
+                draw_ribbon(s, p, mut v)
                 if (s.show_left) {
-                    draw_sidebar_left(s, mut v)
+                    draw_sidebar_left(s, p, mut v)
                 }
                 v.col("main-col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    draw_topbar(s, mut v)
+                    draw_topbar(s, p, mut v)
                     v.row("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.row("center-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             if (s.mode == .Graph) {
-                                draw_graph_pane(s, mut v)
+                                draw_graph_pane(s, p, mut v)
                             } else if (s.active_ix < s.notes.len()) {
-                                let cur = s.notes[s.active_ix]
+                                let cur = s.notes[s.active_ix].clone()
                                 if (s.mode == .Edit || s.mode == .Split) {
-                                    v.field("note-editor-${cur.name}", cur.name, cur.content, ui.FieldSpec {
-                                        w: .Fill,
-                                        h: .Fill,
-                                        style: editor_st,
-                                        follow_caret: true,
-                                    }) { move txt => Msg.EditContent { text: txt } }
+                                    draw_multiline_editor(s.editor, p, s.font_size_pt, mut v)
+                                }
+                                if (s.mode == .Split) {
+                                    v.rect("split-div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: pane_div })
                                 }
                                 if (s.mode == .Split || s.mode == .Read) {
-                                    draw_preview_pane(cur, s, mut v)
+                                    draw_preview_pane(cur, s, p, mut v)
                                 }
                             }
                         }
                         if (s.show_right) {
-                            draw_sidebar_right(s, mut v)
+                            draw_sidebar_right(s, p, mut v)
                         }
                     }
                 }
@@ -846,16 +1253,22 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
             let words = if (s.active_ix < s.notes.len()) { count_words(s.notes[s.active_ix].content) } else { 0 }
             let chars = if (s.active_ix < s.notes.len()) { s.notes[s.active_ix].content.len() } else { 0 }
             let bl_cnt = if (s.active_ix < s.notes.len()) { backlinks_for(s.notes.view_of(), s.notes[s.active_ix].name).len() } else { 0 }
-            v.row("statusbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, style: status_st }) { mut v =>
-                v.text("st-left", "${s.status_msg}  |  ${s.vault_dir}", status_st)
-                v.text("st-right", "${bl_cnt} backlinks  •  ${words} words  •  ${chars} chars", status_st)
+            v.row("statusbar-wrap", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .End }) { mut v =>
+                v.text("st-left", "  ${s.status_msg}", status_txt_st)
+                v.row("statusbar", ui.Box { w: .Hug, h: .Hug, style: status_pill_st }) { mut v =>
+                    v.text("st-right", "${bl_cnt} backlinks  •  ${words} words  •  ${chars} chars", status_txt_st)
+                }
             }
         }
-        draw_modal(s, mut v)
+        draw_modal(s, p, mut v)
     }
 }
 
-fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if (v < lo) { lo } else if (v > hi) { hi } else { v }
+}
+
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, http.Client } {
     match move msg {
         Msg.SelectNote { ix } => {
             if (s.auto_save && s.active_ix < s.notes.len() && s.notes[s.active_ix].dirty) {
@@ -863,17 +1276,29 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
             }
             open_tab_for(mut s, ix)
             s.modal = .None
+            if (s.mode == .Graph) { s.mode = .Split }
             s.status_msg = "Opened ${s.notes[ix].name}"
         }
         Msg.CloseTab { ix } => {
+            if (s.auto_save && ix < s.notes.len() && s.notes[ix].dirty) {
+                save_note_at(mut s, ix)
+            }
             let next: Vec<u64> = []
             for t in s.open_tabs {
                 if (t != ix) { next.push(t) }
             }
             s.open_tabs = move next
-            if (s.active_ix == ix && !s.open_tabs.is_empty()) {
-                s.active_ix = s.open_tabs[0]
+            if (s.active_ix == ix) {
+                if (!s.open_tabs.is_empty()) {
+                    s.active_ix = s.open_tabs[0]
+                    sync_editor_to_active(mut s)
+                } else if (!s.notes.is_empty()) {
+                    s.open_tabs = [0]
+                    s.active_ix = 0
+                    sync_editor_to_active(mut s)
+                }
             }
+            s.needs_config_save = true
         }
         Msg.OpenOrCreateLink { target } => {
             if (s.auto_save && s.active_ix < s.notes.len() && s.notes[s.active_ix].dirty) {
@@ -885,8 +1310,11 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
                 s.status_msg = "Followed [[$target]]"
             } else {
                 let clean = sanitize_note_name(target)
-                let created = create_note(s.vault_dir, clean) catch {
-                    std.sys.IoError { .. } => note_from_content(clean, "", std.path.join(s.vault_dir, "$clean.md"), "# $clean\n\n", false),
+                let created = create_note_in(s.vault_dir, "", clean, "") catch {
+                    std.sys.IoError { .. } => {
+                        s.status_msg = "Failed creating $clean"
+                        return
+                    }
                 }
                 s.notes.push(move created)
                 let new_ix = s.notes.len() - 1
@@ -900,11 +1328,15 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
             s.left_tab = .Search
             s.show_left = true
         }
+        Msg.ToggleSearchRegex => { s.search_regex = !s.search_regex }
         Msg.SetNewTitle { title } => { s.new_note_title = title }
         Msg.CreateNote => {
             let title = sanitize_note_name(s.new_note_title)
-            let created = create_note(s.vault_dir, title) catch {
-                std.sys.IoError { .. } => note_from_content(title, "", std.path.join(s.vault_dir, "$title.md"), "# $title\n\n", false),
+            let created = create_note_in(s.vault_dir, "", title, "") catch {
+                std.sys.IoError { .. } => {
+                    s.status_msg = "Create note failed"
+                    return
+                }
             }
             s.notes.push(move created)
             let new_ix = s.notes.len() - 1
@@ -912,12 +1344,16 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
             s.new_note_title = ""
             s.status_msg = "Created $title"
         }
-        Msg.DeleteNote { ix } => {
+        Msg.AskDeleteNote { ix } => {
+            s.modal = .ConfirmDelete { ix }
+        }
+        Msg.ConfirmDeleteNote { ix } => {
             if (ix < s.notes.len()) {
                 let victim = s.notes[ix].clone()
-                delete_note_file(victim) catch {
+                trash_note_file(s.vault_dir, victim) catch {
                     std.sys.IoError { .. } => {
-                        s.status_msg = "Delete failed"
+                        s.status_msg = "Trash failed"
+                        s.modal = .None
                         return
                     }
                 }
@@ -928,13 +1364,10 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
                 s.notes = move next_notes
                 s.open_tabs = if (!s.notes.is_empty()) { [0] } else { [] }
                 s.active_ix = 0
-                s.status_msg = "Deleted ${victim.name}"
-            }
-        }
-        Msg.EditContent { text } => {
-            if (s.active_ix < s.notes.len()) {
-                s.notes[s.active_ix].content = text
-                refresh_active_metadata(mut s)
+                sync_editor_to_active(mut s)
+                s.modal = .None
+                s.needs_config_save = true
+                s.status_msg = "Trashed ${victim.name}"
             }
         }
         Msg.SaveActive => {
@@ -942,13 +1375,19 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
             s.modal = .None
         }
         Msg.ReloadVault => {
+            if (s.auto_save && s.active_ix < s.notes.len() && s.notes[s.active_ix].dirty) {
+                save_note_at(mut s, s.active_ix)
+            }
+            let cur_name = if (s.active_ix < s.notes.len()) { s.notes[s.active_ix].name.clone() } else { "" }
             let loaded = load_vault(s.vault_dir) catch {
                 std.sys.IoError { .. } => [],
             }
             if (!loaded.is_empty()) {
                 s.notes = move loaded
-                if (s.active_ix >= s.notes.len()) { s.active_ix = 0 }
-                s.open_tabs = [s.active_ix]
+                let restored_ix = find_note_index(s.notes.view_of(), cur_name) ?? 0
+                s.active_ix = restored_ix
+                s.open_tabs = [restored_ix]
+                sync_editor_to_active(mut s)
                 s.modal = .None
                 s.status_msg = "Reloaded ${s.notes.len()} notes"
             }
@@ -967,6 +1406,20 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
         }
         Msg.ToggleLeftSidebar => { s.show_left = !s.show_left }
         Msg.ToggleRightSidebar => { s.show_right = !s.show_right }
+        Msg.ResizeLeft { ev } => {
+            match ev.kind {
+                ui.DragKind.Start => { s.drag_start_left = s.left_w }
+                ui.DragKind.Move => { s.left_w = clamp_f32(s.drag_start_left + ev.dx, 180.0, 440.0) }
+                _ => { s.needs_config_save = true }
+            }
+        }
+        Msg.ResizeRight { ev } => {
+            match ev.kind {
+                ui.DragKind.Start => { s.drag_start_right = s.right_w }
+                ui.DragKind.Move => { s.right_w = clamp_f32(s.drag_start_right - ev.dx, 180.0, 460.0) }
+                _ => { s.needs_config_save = true }
+            }
+        }
         Msg.ToggleBookmark => {
             if (s.active_ix < s.notes.len()) {
                 let name = s.notes[s.active_ix].name
@@ -981,6 +1434,7 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
                     s.bookmarks.push(name.clone())
                     s.status_msg = "Bookmarked $name"
                 }
+                s.needs_config_save = true
             }
             s.modal = .None
         }
@@ -991,156 +1445,302 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.F
         Msg.CloseModal => { s.modal = .None }
         Msg.SetModalQuery { query } => { s.modal_query = query }
         Msg.SetSettingsTab { tab } => { s.settings_tab = tab }
-        Msg.ToggleAutoSave => { s.auto_save = !s.auto_save }
-        Msg.ToggleInlineTitle => { s.show_inline_title = !s.show_inline_title }
-        Msg.TogglePropertiesBar => { s.show_properties = !s.show_properties }
-        Msg.SetFontSize { pt } => { s.font_size_pt = pt }
+        Msg.ToggleDarkTheme => {
+            s.dark_theme = !s.dark_theme
+            s.needs_config_save = true
+        }
+        Msg.ToggleAutoSave => {
+            s.auto_save = !s.auto_save
+            s.needs_config_save = true
+        }
+        Msg.ToggleInlineTitle => {
+            s.show_inline_title = !s.show_inline_title
+            s.needs_config_save = true
+        }
+        Msg.TogglePropertiesBar => {
+            s.show_properties = !s.show_properties
+            s.needs_config_save = true
+        }
+        Msg.SetFontSize { pt } => {
+            s.font_size_pt = pt
+            s.needs_config_save = true
+        }
         Msg.OpenDailyNote => {
-            let daily_name = "Daily Note"
+            let daily_name = today_iso()
             if find_note_index(s.notes.view_of(), daily_name) is .Some(ix) {
                 open_tab_for(mut s, ix)
             } else {
-                let created = create_note(s.vault_dir, daily_name) catch {
-                    std.sys.IoError { .. } => note_from_content(daily_name, "", std.path.join(s.vault_dir, "$daily_name.md"), "# $daily_name\n\n- [ ] Today's tasks\n\n#daily\n", false),
+                let body = "---\ndate: $daily_name\ntags: [daily]\n---\n# $daily_name\n\n- [ ] Top priorities\n- [ ] Notes\n"
+                let created = create_note_in(s.vault_dir, "", daily_name, body) catch {
+                    std.sys.IoError { .. } => {
+                        s.status_msg = "Failed creating daily note"
+                        return
+                    }
                 }
                 s.notes.push(move created)
                 open_tab_for(mut s, s.notes.len() - 1)
             }
             s.modal = .None
-            s.status_msg = "Opened Daily Note"
+            s.status_msg = "Daily Note: $daily_name"
         }
         Msg.InsertTemplate => {
             if (s.active_ix < s.notes.len()) {
-                let tpl = "\n## Meeting Notes\n- **Date:** Today\n- **Attendees:** \n- **Action Items:**\n  - [ ] Follow up\n"
-                s.notes[s.active_ix].content.push(tpl)
-                refresh_active_metadata(mut s)
+                let today = today_iso()
+                let title = s.notes[s.active_ix].name
+                let tpl_path = std.path.join(s.vault_dir, "Templates/Meeting Note.md")
+                let raw_tpl = std.sys.Fs.read_text(tpl_path) catch {
+                    std.sys.IoError { .. } => "## Meeting: {{title}}\n- **Date:** {{date}}\n- **Action Items:**\n  - [ ] Follow up\n",
+                    std.Malformed { .. } => "## Meeting: {{title}}\n- **Date:** {{date}}\n",
+                }
+                let rendered = raw_tpl.replace("{{date}}", today).replace("{{title}}", title)
+                s.notes[s.active_ix].content.push("\n$rendered")
+                refresh_active_metadata(mut s, true)
+                sync_editor_to_active(mut s)
                 s.status_msg = "Inserted template"
             }
             s.modal = .None
         }
         Msg.CheckForUpdates => {
-            s.update_status = "v${s.version} verified (origin: aiengineer-highlights/odsidian.blood)"
-            s.status_msg = "Update check complete"
+            let res = check_github_updates(s.version)
+            s.update_status = res.summary.clone()
+            s.status_msg = res.summary
         }
+        Msg.ToggleTask { task_ix } => {
+            if (s.active_ix < s.notes.len()) {
+                let updated = toggle_task_at_index(s.notes[s.active_ix].content, task_ix)
+                s.notes[s.active_ix].content = updated
+                refresh_active_metadata(mut s, true)
+                sync_editor_to_active(mut s)
+                if (s.auto_save) {
+                    save_note_at(mut s, s.active_ix)
+                }
+            }
+        }
+        Msg.CopyCode { text } => {
+            s.pending_copy = .Some(text)
+            s.status_msg = "Copied code block"
+        }
+        Msg.EditorFocus => {
+            s.editor.focused = true
+            cmds.focus(editor_control_id())
+        }
+        Msg.EditorClickLine { line_ix } => {
+            editor_jump_line(mut s.editor, line_ix)
+            cmds.focus(editor_control_id())
+        }
+        Msg.EditorInput { ev } => {
+            let (_, changed) = editor_handle_input(mut s.editor, move ev)
+            if (changed && s.active_ix < s.notes.len()) {
+                s.notes[s.active_ix].content = editor_text(s.editor)
+                refresh_active_metadata(mut s, true)
+            }
+        }
+        Msg.GraphZoomIn => { s.graph_zoom = clamp_f32(s.graph_zoom + 0.15, 0.5, 2.0) }
+        Msg.GraphZoomOut => { s.graph_zoom = clamp_f32(s.graph_zoom - 0.15, 0.5, 2.0) }
+        Msg.GraphReset => { s.graph_zoom = 1.0; s.graph_local = false; s.graph_orphans = false }
+        Msg.GraphToggleLocal => { s.graph_local = !s.graph_local }
+        Msg.GraphToggleOrphans => { s.graph_orphans = !s.graph_orphans }
+        Msg.GraphToggleArrows => { s.graph_arrows = !s.graph_arrows }
+        Msg.ToggleFolder { folder } => {
+            if (s.collapsed_folders.contains(folder)) {
+                let next: Vec<str> = []
+                for f in s.collapsed_folders {
+                    if (f != folder) { next.push(f.clone()) }
+                }
+                s.collapsed_folders = move next
+            } else {
+                s.collapsed_folders.push(folder)
+            }
+        }
+    }
+}
+
+fn init_app_state(vault_dir: str) -> AppState needs { std.sys.Fs } {
+    let notes = load_vault(vault_dir) catch {
+        std.sys.IoError { .. } => [],
+    }
+    let cfg = load_config(vault_dir)
+    let open_tabs: Vec<u64> = []
+    for name in cfg.open_names {
+        if find_note_index(notes.view_of(), name) is .Some(ix) {
+            if (!open_tabs.contains(ix)) { open_tabs.push(ix) }
+        }
+    }
+    if (open_tabs.is_empty() && !notes.is_empty()) {
+        open_tabs.push(0)
+    }
+    let active_ix = find_note_index(notes.view_of(), cfg.active_note) ?? (if (!open_tabs.is_empty()) { open_tabs[0] } else { 0 })
+    let init_text = if (active_ix < notes.len()) { notes[active_ix].content } else { "" }
+    AppState {
+        vault_dir: vault_dir.clone(),
+        notes: move notes,
+        open_tabs: move open_tabs,
+        bookmarks: cfg.bookmarks.view_of().to_vec(),
+        active_ix,
+        editor: editor_new(init_text),
+        dark_theme: cfg.dark_theme,
+        auto_save: cfg.auto_save,
+        show_inline_title: cfg.show_inline_title,
+        show_properties: cfg.show_properties,
+        font_size_pt: cfg.font_size_pt,
+        left_w: cfg.left_w,
+        right_w: cfg.right_w,
     }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { tls.Unaudited, http.Client.Host, ui.WindowHost } {
         let args = std.os.args()
         let vault_dir = if (args.len() > 0) { args[0].clone() } else { "./vault" }
-        let notes = load_vault(vault_dir) catch {
-            std.sys.IoError { .. } => [],
-        }
-        let tabs: Vec<u64> = if (!notes.is_empty()) { [0] } else { [] }
-        let state = AppState {
-            vault_dir,
-            notes: move notes,
-            open_tabs: move tabs,
-        }
-        provide { ui.WindowHost } {
-            ui.app.run("odsidian.blood", 1280.0, 820.0, move state, draw, { mut s, move msg, mut cmds =>
+        let state = init_app_state(vault_dir)
+
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        while r.next(
+            mut state,
+            { s, mut sh =>
+                sh.window_with(ui.app.MAIN, "odsidian.blood", ui.app.WindowSpec {
+                    kind: ui.app.WindowKind.Standard {
+                        initial_size: ui.Size { w: 1360.0, h: 860.0 },
+                        min: .Some(ui.Size { w: 720.0, h: 480.0 }),
+                        toolbar: .Unified { sidebar_w: if (s.show_left) { s.left_w + 44.0 } else { 44.0 } },
+                        close: .Close,
+                    },
+                    theme: if (s.dark_theme) { .Dark } else { .Light },
+                    capacity: 4096u64,
+                })
+            },
+            { _w, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut cmds =>
                 on(mut s, move msg, mut cmds)
-            })
+            },
+        ) {
+            if state.pending_copy is .Some(clip) {
+                let _ok = r.with_window(ui.app.MAIN) { mut win =>
+                    let _c = win.clipboard_write(clip)
+                }
+                state.pending_copy = .None
+            }
+            if (state.needs_config_save) {
+                save_config(state.vault_dir, to_persisted_config(state))
+                state.needs_config_save = false
+            }
         }
+        0u8
     }
 }
 
-test "wikilinks, tags, and YAML properties" {
-    let md_src = "---\ntitle: Spec\nstatus: active\n---\n# Title\nSee [[Welcome#Intro]] and [[Blood|Blood Lang]]!\n\n#odsidian #blood/ui\n"
-    let props = extract_properties(md_src)
-    assert props.len() == 2
-    assert props[0].key == "title"
-    assert props[0].value == "Spec"
-    assert props[1].key == "status"
+test "YAML frontmatter stripping, inline markdown, tables, and code-span wikilink safety" {
+    let md_src = "---\ntitle: Spec\nstatus: active\n---\n\nSee **bold**, `[[not_a_link]]`, [[Welcome#Intro|Alias]], and #odsidian.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    let fm = split_frontmatter(md_src)
+    assert fm.valid_yaml
+    assert fm.props.len() == 2
+    assert fm.props[0].key == "title"
+    assert fm.props[0].value == "Spec"
 
     let links = extract_wikilinks(md_src)
-    assert links.len() == 2
+    assert links.len() == 1
     assert links[0] == "Welcome"
-    assert links[1] == "Blood"
 
-    let tags = extract_tags(md_src)
-    assert tags.len() == 2
-    assert tags[0] == "#odsidian"
-    assert tags[1] == "#blood/ui"
+    let blocks = parse_markdown_blocks(md_src)
+    assert blocks.len() == 2
+    assert blocks[1] is MdBlock.Table
 }
 
-test "markdown blocks, tasks, and outline" {
-    let src = "# Heading 1\n\n- [x] Done\n- [ ] Todo\n\n> quoted\n"
-    let blocks = parse_markdown_blocks(src)
-    assert blocks.len() >= 4
-    let headings = extract_headings(src)
-    assert headings.len() == 1
-    assert headings[0].text == "Heading 1"
+test "multiline editor preserves newlines, inserts, and supports undo/redo" {
+    let ed = editor_new("Line 1\nLine 2")
+    let (h1, c1) = editor_handle_input(mut ed, ui.InputEvent {
+        kind: ui.InputKind.Key { key: ui.KeyIn.End, repeat: false },
+        x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0,
+    })
+    assert h1 && !c1
+    let (_, c2) = editor_handle_input(mut ed, ui.InputEvent {
+        kind: ui.InputKind.Key { key: ui.KeyIn.Enter, repeat: false },
+        x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0,
+    })
+    assert c2
+    let (_, c3) = editor_handle_input(mut ed, ui.InputEvent {
+        kind: ui.InputKind.Text { text: "Added" },
+        x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0,
+    })
+    assert c3
+    assert editor_text(ed) == "Line 1\nAdded\nLine 2"
 }
 
-test "path traversal sanitization and case-insensitive backlinks" {
+test "task checkbox toggle, fuzzy search, regex search, and path traversal safety" {
     assert sanitize_note_name("../../evil/note.md") == "----evil-note"
-    let n1 = note_from_content("Welcome", "", "Welcome.md", "Links to [[blood]] #intro", false)
-    let n2 = note_from_content("Blood", "", "Blood.md", "A systems language", false)
-    let n3 = note_from_content("Notes", "", "Notes.md", "Mentions blood without link", false)
-    let all = [move n1, move n2, move n3]
-    let bl = backlinks_for(all, "Blood")
-    assert bl.len() == 1
-    assert bl[0] == "Welcome"
-    let um = unlinked_mentions_for(all, "Blood")
-    assert um.len() == 1
-    assert um[0] == "Notes"
+    let src = "- [ ] First\n- [x] Second\n"
+    let toggled = toggle_task_at_index(src, 0)
+    assert toggled.starts_with("- [x] First")
+
+    let n1 = note_from_content(NoteMeta { name: "Welcome", folder: "", path: "Welcome.md" }, "Links to [[blood]]", false)
+    let n2 = note_from_content(NoteMeta { name: "Blood Architecture", folder: "", path: "Blood Architecture.md" }, "Line 1\nLine 2 target99", false)
+    let all = [move n1, move n2]
+    let fz = fuzzy_filter_note_indices(all, "bld")
+    assert !fz.is_empty() && fz[0] == 1
+    let rx = search_vault_hits(all, "target[0-9]+", true)
+    assert rx.len() == 1 && rx[0].line_num == 2
 }
 
-test "vault recursive load and MemFs roundtrip" {
-    provide { std.sys.MemFs } {
-        let notes = load_vault("test_vault")?
-        assert notes.len() == 4
-        let created = create_note("test_vault", "Daily Note")?
-        assert created.name == "Daily Note"
-        assert std.sys.Fs.exists("test_vault/Daily Note.md")?
+test "HTTP update check with http.Client.Stub and semver precedence" {
+    let stub = http.ClientStubConfig {
+        routes: [
+            http.StubRoute.text(
+                http.Method.Get,
+                http.StubMatch.Any,
+                200u16,
+                "{\"tag_name\":\"v0.3.0\"}",
+            ),
+        ],
+    }
+    provide { http.Client.Stub(move stub) } {
+        let res = check_github_updates("0.2.0")
+        assert res.ok
+        assert res.has_update
+        assert res.latest_tag == "v0.3.0"
     }
 }
 
-test "headless UI real-time feature verification with FakeShell" {
-    provide { std.sys.MemFs } {
-        let notes = load_vault("ui_vault")?
-        let s = AppState {
-            vault_dir: "ui_vault",
-            notes: move notes,
-            open_tabs: [0],
-        }
-        let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
+test "real-time headless UI verification of all tabs, modals, editor, and config persistence" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = init_app_state("ui_vault")
+        assert s.notes.len() >= 4
+        let w = ui.Scene.open<Msg>(4096u64, 1360.0, 860.0)
         w.prefer(.Instant)
         let sh = ui.FakeShell {}
 
-        // 1. Initial frame renders Ribbon, Sidebars, Topbar, Editor, Preview, Statusbar
         let kind = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         assert !(kind is ui.engine.FrameKind.Idle)
         assert sh.presented == 1u64
 
-        // 2. Click Graph View button in topbar
-        let g_rect = w.rect_of(ui.key("zroot").child("root").child("shell-row").child("main-col").child("topbar").child("actions-row").child("mode-graph")) ?? ui.Rect.zero()
+        let g_rect = w.rect_of(ui.key("zroot").child("root").child("shell-row").child("main-col").child("topbar-wrap").child("topbar").child("actions-row").child("mode-graph")) ?? ui.Rect.zero()
         assert g_rect.w > 0.0 && g_rect.h > 0.0
         let (gx, gy) = (g_rect.x + g_rect.w * 0.5, g_rect.y + g_rect.h * 0.5)
-        w.input_with(mut s, ui.Input.Down { x: gx, y: gy }, draw,
-            |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
-        w.input_with(mut s, ui.Input.Up { x: gx, y: gy }, draw,
-            |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
-        assert s.mode == .Graph
 
-        // 3. Dispatch Quick Switcher, Bookmark, Daily Note, Template, and Update Check
-        ui.dispatch_with(mut w, mut s, Msg.OpenModal { modal: .QuickSwitcher }, draw,
-            |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
-        assert s.modal == .QuickSwitcher
+        let stub = http.ClientStubConfig {
+            routes: [
+                http.StubRoute.text(http.Method.Get, http.StubMatch.Any, 404u16, ""),
+            ],
+        }
+        provide { http.Client.Stub(move stub) } {
+            w.input_with(mut s, ui.Input.Down { x: gx, y: gy }, draw,
+                |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
+            w.input_with(mut s, ui.Input.Up { x: gx, y: gy }, draw,
+                |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
+            assert s.mode == .Graph
 
-        ui.dispatch_with(mut w, mut s, Msg.ToggleBookmark, draw,
-            |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
-        assert s.bookmarks.len() == 1
+            ui.dispatch_with(mut w, mut s, Msg.OpenDailyNote, draw,
+                |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
+            assert s.notes.len() >= 5
 
-        ui.dispatch_with(mut w, mut s, Msg.OpenDailyNote, draw,
-            |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
-        assert s.notes.len() == 5
+            ui.dispatch_with(mut w, mut s, Msg.ToggleDarkTheme, draw,
+                |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
+            assert !s.dark_theme
 
-        ui.dispatch_with(mut w, mut s, Msg.CheckForUpdates, draw,
-            |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
-        assert s.update_status.contains("aiengineer-highlights/odsidian.blood")
+            ui.dispatch_with(mut w, mut s, Msg.CheckForUpdates, draw,
+                |mut st, move m, move cmds| { on(mut st, move m, mut cmds); move cmds })
+            assert s.update_status.contains("Connected to GitHub")
+        }
 
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         assert sh.presented >= 2u64

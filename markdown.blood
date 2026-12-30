@@ -1,23 +1,111 @@
 namespace obsidian
 
+pub struct NoteProperty {
+    key: str
+    value: str
+}
+
 pub struct MdHeading {
     level: u64
     text: str
 }
 
+@derive(Eq)
+pub enum InlineKind {
+    Plain
+    Bold
+    Italic
+    Strike
+    Code
+    Link { dest: str }
+    WikiLink { target: str, display: str }
+    Tag { tag: str }
+}
+
+pub struct InlineSpan {
+    text: str
+    kind: InlineKind
+}
+
+pub struct SyntaxToken {
+    text: str
+    tone: syntax.Tone
+}
+
 pub enum MdBlock {
-    Heading { level: u64, text: str }
-    Paragraph { text: str, links: Vec<str> }
-    Code { info: str, text: str }
-    ListItem { ordered: bool, checked: Option<bool>, text: str }
-    Quote { text: str }
-    Table { text: str }
+    Heading { level: u64, spans: Vec<InlineSpan>, plain: str }
+    Paragraph { spans: Vec<InlineSpan> }
+    Code { info: str, raw: str, lines: Vec<Vec<SyntaxToken>> }
+    ListItem { ordered: bool, index: u64, depth: u64, checked: Option<bool>, task_ix: u64, spans: Vec<InlineSpan> }
+    Quote { depth: u64, spans: Vec<InlineSpan> }
+    Table { headers: Vec<str>, rows: Vec<Vec<str>> }
     Rule
+}
+
+pub struct ParsedFrontmatter {
+    props: Vec<NoteProperty>
+    body_start: u64
+    valid_yaml: bool
 }
 
 fn slice_to_str(bytes: [u8], span: md.Span) -> str {
     let raw = span.slice(bytes)
     std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "[invalid utf-8]" }
+}
+
+fn bytes_to_str(raw: [u8]) -> str {
+    std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "[invalid utf-8]" }
+}
+
+pub fn split_frontmatter(src: str) -> ParsedFrontmatter {
+    let props: Vec<NoteProperty> = []
+    if (!src.starts_with("---\n") && !src.starts_with("---\r\n")) {
+        return ParsedFrontmatter { props: move props, body_start: 0, valid_yaml: true }
+    }
+    let pos: u64 = if (src.starts_with("---\r\n")) { 5 } else { 4 }
+    let yaml_start = pos
+    let n = src.len()
+    let found_end: Option<(u64, u64)> = .None
+    while (pos < n) {
+        let line_start = pos
+        let line_end = pos
+        while (line_end < n && src.byte(line_end) != '\n') {
+            line_end += 1
+        }
+        let clean_end = if (line_end > line_start && src.byte(line_end - 1) == '\r') { line_end - 1 } else { line_end }
+        let line = src[line_start..clean_end].trim()
+        let next_pos = if (line_end < n) { line_end + 1 } else { n }
+        if (line == "---") {
+            found_end = .Some((line_start, next_pos))
+            break
+        }
+        pos = next_pos
+    }
+    let (yaml_end, body_start) = match found_end {
+        .Some(pair) => pair,
+        .None => return ParsedFrontmatter { props: move props, body_start: 0, valid_yaml: true },
+    }
+    let yaml_src = src[yaml_start..yaml_end]
+    let valid = try {
+        let _doc = yaml.parse(yaml_src)?
+        true
+    } catch {
+        yaml.Error { .. } => false,
+    }
+    for raw_line in yaml_src.lines() {
+        let line = raw_line.trim()
+        if (!line.is_empty() && !line.starts_with("#")) {
+            let colon = line.find(":") catch { std.NotFound => std.u64.MAX }
+            if (colon < line.len()) {
+                let k = line[0..colon].trim()
+                let v = line[(colon + 1)..line.len()].trim()
+                if (!k.is_empty()) {
+                    props.push(NoteProperty { key: k.clone(), value: v.clone() })
+                }
+            }
+        }
+    }
+    ParsedFrontmatter { props: move props, body_start, valid_yaml: valid }
 }
 
 pub fn normalize_wikilink(raw: str) -> str {
@@ -36,87 +124,212 @@ pub fn normalize_wikilink(raw: str) -> str {
     }
 }
 
-pub fn extract_wikilinks(src: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let n = src.len()
-    let i: u64 = 0
-    while (i + 3 < n) {
-        if (src.byte(i) == '[' && src.byte(i + 1) == '[') {
-            let start = i + 2
-            let j = start
-            let end_pos: Option<u64> = .None
-            while (j + 1 < n) {
-                if (src.byte(j) == ']' && src.byte(j + 1) == ']') {
-                    end_pos = .Some(j)
-                    break
-                }
-                if (src.byte(j) == '\n') {
-                    break
-                }
-                j += 1
-            }
-            if end_pos is .Some(close_ix) {
-                let target = normalize_wikilink(src[start..close_ix])
-                if (!target.is_empty() && !out.contains(target)) {
-                    out.push(target.clone())
-                }
-                i = close_ix + 2
-            } else {
-                i += 2
-            }
-        } else {
-            i += 1
-        }
+pub fn wikilink_display(raw: str) -> str {
+    let inner = raw.trim()
+    if (inner.find("|") catch { std.NotFound => std.u64.MAX }) < inner.len() {
+        let pipe = inner.find("|") catch { std.NotFound => inner.len() }
+        let alias = inner[(pipe + 1)..inner.len()].trim()
+        if (!alias.is_empty()) { return alias.clone() }
     }
-    out
+    normalize_wikilink(inner)
 }
 
 fn is_tag_char(b: u8) -> bool {
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '/'
 }
 
-pub fn extract_tags(src: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let n = src.len()
+fn split_text_wikilinks_and_tags(txt: str, base_kind: InlineKind, mut out: Vec<InlineSpan>) {
+    let n = txt.len()
     let i: u64 = 0
+    let plain_start: u64 = 0
     while (i < n) {
-        if (src.byte(i) == '#') {
-            let prev_ok = i == 0 || src.byte(i - 1) == ' ' || src.byte(i - 1) == '\n' || src.byte(i - 1) == '\t'
-            if (prev_ok && i + 1 < n && is_tag_char(src.byte(i + 1))) {
+        if (i + 3 < n && txt.byte(i) == '[' && txt.byte(i + 1) == '[') {
+            let start = i + 2
+            let j = start
+            let end_pos: Option<u64> = .None
+            while (j + 1 < n) {
+                if (txt.byte(j) == ']' && txt.byte(j + 1) == ']') {
+                    end_pos = .Some(j)
+                    break
+                }
+                if (txt.byte(j) == '\n') { break }
+                j += 1
+            }
+            if end_pos is .Some(close_ix) {
+                if (i > plain_start) {
+                    out.push(InlineSpan { text: txt[plain_start..i].clone(), kind: base_kind.clone() })
+                }
+                let inner = txt[start..close_ix]
+                let target = normalize_wikilink(inner)
+                let disp = wikilink_display(inner)
+                if (!target.is_empty()) {
+                    out.push(InlineSpan {
+                        text: disp.clone(),
+                        kind: InlineKind.WikiLink { target: target.clone(), display: disp.clone() },
+                    })
+                }
+                i = close_ix + 2
+                plain_start = i
+                continue
+            }
+        }
+        if (txt.byte(i) == '#') {
+            let prev_ok = i == 0 || txt.byte(i - 1) == ' ' || txt.byte(i - 1) == '\n' || txt.byte(i - 1) == '\t'
+            if (prev_ok && i + 1 < n && is_tag_char(txt.byte(i + 1))) {
                 let j = i + 1
-                while (j < n && is_tag_char(src.byte(j))) {
+                while (j < n && is_tag_char(txt.byte(j))) {
                     j += 1
                 }
-                let tag = src[i..j]
-                if (!out.contains(tag)) {
-                    out.push(tag.clone())
+                if (i > plain_start) {
+                    out.push(InlineSpan { text: txt[plain_start..i].clone(), kind: base_kind.clone() })
                 }
+                let tg = txt[i..j]
+                out.push(InlineSpan { text: tg.clone(), kind: InlineKind.Tag { tag: tg.clone() } })
                 i = j
-            } else {
-                i += 1
+                plain_start = i
+                continue
             }
-        } else {
-            i += 1
+        }
+        i += 1
+    }
+    if (plain_start < n) {
+        out.push(InlineSpan { text: txt[plain_start..n].clone(), kind: base_kind.clone() })
+    }
+}
+
+fn parse_inline_spans(mut sc: md.Inlines, raw_bytes: [u8]) -> Vec<InlineSpan> {
+    let out: Vec<InlineSpan> = []
+    let bold: u64 = 0
+    let italic: u64 = 0
+    let strike: u64 = 0
+    let link_dest: Option<str> = .None
+    sc.parse(raw_bytes) { ev =>
+        match ev {
+            md.Inline.Open { tag } => {
+                match tag {
+                    md.Tag.Strong => { bold += 1 }
+                    md.Tag.Em => { italic += 1 }
+                    md.Tag.Del => { strike += 1 }
+                }
+            }
+            md.Inline.Close { tag } => {
+                match tag {
+                    md.Tag.Strong => { if (bold > 0) { bold -= 1 } }
+                    md.Tag.Em => { if (italic > 0) { italic -= 1 } }
+                    md.Tag.Del => { if (strike > 0) { strike -= 1 } }
+                }
+            }
+            md.Inline.Link { dest, .. } => {
+                link_dest = .Some(bytes_to_str(dest))
+            }
+            md.Inline.EndLink => {
+                link_dest = .None
+            }
+            md.Inline.Code { text } => {
+                out.push(InlineSpan { text: bytes_to_str(text), kind: InlineKind.Code })
+            }
+            md.Inline.Autolink { text, .. } => {
+                let s = bytes_to_str(text)
+                out.push(InlineSpan { text: s.clone(), kind: InlineKind.Link { dest: s.clone() } })
+            }
+            md.Inline.Text { text } => {
+                let s = bytes_to_str(text)
+                if link_dest is .Some(d) {
+                    out.push(InlineSpan { text: s.clone(), kind: InlineKind.Link { dest: d.clone() } })
+                } else {
+                    let base = if (strike > 0) {
+                        InlineKind.Strike
+                    } else if (bold > 0) {
+                        InlineKind.Bold
+                    } else if (italic > 0) {
+                        InlineKind.Italic
+                    } else {
+                        InlineKind.Plain
+                    }
+                    split_text_wikilinks_and_tags(s, base, mut out)
+                }
+            }
+            md.Inline.Break { .. } => {
+                out.push(InlineSpan { text: " ", kind: InlineKind.Plain })
+            }
+            md.Inline.Image { .. } => {}
+            md.Inline.EndImage => {}
+            md.Inline.Html { .. } => {}
         }
     }
     out
 }
 
+fn spans_plain_text(spans: [InlineSpan]) -> str {
+    let out = std.bytes.Bytes.new()
+    for sp in spans {
+        out.push_str(sp.text)
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+fn lex_code_lines(info: str, raw: str) -> Vec<Vec<SyntaxToken>> {
+    let out: Vec<Vec<SyntaxToken>> = []
+    let lang_name = if (info.is_empty()) { "text" } else { info }
+    let lexer = syntax.start(lang_name)
+    let spans: Vec<syntax.Span> = []
+    for line in raw.lines() {
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        let row: Vec<SyntaxToken> = []
+        if (spans.is_empty() && !line.is_empty()) {
+            row.push(SyntaxToken { text: line.clone(), tone: syntax.Tone.Plain })
+        } else {
+            for sp in spans {
+                if (sp.end <= line.len() && sp.start <= sp.end) {
+                    row.push(SyntaxToken {
+                        text: line[sp.start..sp.end].clone(),
+                        tone: sp.tone,
+                    })
+                }
+            }
+        }
+        out.push(move row)
+    }
+    out
+}
+
+fn parse_table_cells(row_bytes: [u8], mut scratch: Vec<md.Span>) -> Vec<str> {
+    scratch.clear()
+    md.split_table_row(row_bytes, mut scratch)
+    let cells: Vec<str> = []
+    for sp in scratch {
+        cells.push(slice_to_str(row_bytes, sp).trim().clone())
+    }
+    cells
+}
+
 pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
+    let fm = split_frontmatter(src)
+    let body = if (fm.body_start < src.len()) { src[fm.body_start..src.len()] } else { "" }
     let blocks: Vec<MdBlock> = []
-    let in_quote: u64 = 0
+    let quote_depth: u64 = 0
+    let list_depth: u64 = 0
     let list_ordered = false
-    let in_list = false
+    let list_counters: Vec<u64> = []
     let task_state: Option<bool> = .None
-    md.parse_events(src, md.Flavor.Gfm) { batch, _inlines =>
+    let next_task_ix: u64 = 0
+    let cell_scratch: Vec<md.Span> = []
+
+    md.parse_events(body, md.Flavor.Gfm) { batch, mut inlines =>
         for ev in batch.events {
             match ev {
-                md.Block.Quote { count } => { in_quote += count }
+                md.Block.Quote { count } => { quote_depth += count }
                 md.Block.EndQuote { count } => {
-                    if (in_quote >= count) { in_quote -= count } else { in_quote = 0 }
+                    if (quote_depth >= count) { quote_depth -= count } else { quote_depth = 0 }
                 }
                 md.Block.Item { kind, task, .. } => {
-                    in_list = true
+                    if (list_counters.len() <= list_depth) {
+                        list_counters.push(1)
+                    } else {
+                        list_counters[list_depth] += 1
+                    }
+                    list_depth += 1
                     list_ordered = match kind {
                         md.ListKind.Ordered => true,
                         md.ListKind.Bullet => false,
@@ -128,48 +341,82 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
                     }
                 }
                 md.Block.EndItem => {
-                    in_list = false
+                    if (list_depth > 0) { list_depth -= 1 }
                     task_state = .None
                 }
-                md.Block.EndList { .. } => {
-                    in_list = false
+                md.Block.EndList { count, .. } => {
+                    for _k in 0..count {
+                        if (list_depth > 0) { list_depth -= 1 }
+                        if (!list_counters.is_empty()) {
+                            let _popped = list_counters.pop() catch { std.NotFound => 0 }
+                        }
+                    }
                     task_state = .None
                 }
                 md.Block.Heading { level, text } => {
-                    let t = slice_to_str(batch.text, text).trim()
-                    if (!t.is_empty()) {
-                        blocks.push(MdBlock.Heading { level, text: t.clone() })
+                    let spans = parse_inline_spans(mut inlines, text.slice(batch.text))
+                    let plain = spans_plain_text(spans.view_of()).trim()
+                    if (!plain.is_empty()) {
+                        blocks.push(MdBlock.Heading { level, spans: move spans, plain: plain.clone() })
                     }
                 }
                 md.Block.Para { text, .. } => {
-                    let t = slice_to_str(batch.text, text).trim()
-                    if (!t.is_empty()) {
-                        if (in_quote > 0) {
-                            blocks.push(MdBlock.Quote { text: t.clone() })
-                        } else if (in_list) {
-                            blocks.push(MdBlock.ListItem { ordered: list_ordered, checked: task_state, text: t.clone() })
+                    let spans = parse_inline_spans(mut inlines, text.slice(batch.text))
+                    if (!spans.is_empty()) {
+                        if (quote_depth > 0) {
+                            blocks.push(MdBlock.Quote { depth: quote_depth, spans: move spans })
+                        } else if (list_depth > 0) {
+                            let cur_ix = if (list_depth <= list_counters.len() && list_depth > 0) { list_counters[list_depth - 1] } else { 1 }
+                            let t_ix = if task_state is .Some(_) {
+                                let v = next_task_ix
+                                next_task_ix += 1
+                                v
+                            } else {
+                                0
+                            }
+                            blocks.push(MdBlock.ListItem {
+                                ordered: list_ordered,
+                                index: cur_ix,
+                                depth: list_depth - 1,
+                                checked: task_state,
+                                task_ix: t_ix,
+                                spans: move spans,
+                            })
                         } else {
-                            let links = extract_wikilinks(t)
-                            blocks.push(MdBlock.Paragraph { text: t.clone(), links: move links })
+                            blocks.push(MdBlock.Paragraph { spans: move spans })
                         }
                     }
                 }
                 md.Block.Code { info, text } => {
                     let inf = slice_to_str(batch.text, info).trim()
-                    let body = slice_to_str(batch.text, text)
-                    blocks.push(MdBlock.Code { info: inf.clone(), text: body.clone() })
+                    let raw = slice_to_str(batch.text, text)
+                    let lines = lex_code_lines(inf, raw)
+                    blocks.push(MdBlock.Code { info: inf.clone(), raw: raw.clone(), lines: move lines })
                 }
                 md.Block.Rule => { blocks.push(MdBlock.Rule) }
                 md.Block.Table { text, .. } => {
-                    let t = slice_to_str(batch.text, text).trim()
-                    if (!t.is_empty()) {
-                        blocks.push(MdBlock.Table { text: t.clone() })
+                    let raw_tbl = slice_to_str(batch.text, text)
+                    let tbl_lines = raw_tbl.lines()
+                    let headers: Vec<str> = []
+                    let rows: Vec<Vec<str>> = []
+                    let li: u64 = 0
+                    for tl in tbl_lines {
+                        if (li == 0) {
+                            headers = parse_table_cells(std.bytes.of_str(tl).view_of(), mut cell_scratch)
+                        } else if (li >= 2 && !tl.trim().is_empty()) {
+                            rows.push(parse_table_cells(std.bytes.of_str(tl).view_of(), mut cell_scratch))
+                        }
+                        li += 1
+                    }
+                    if (!headers.is_empty()) {
+                        blocks.push(MdBlock.Table { headers: move headers, rows: move rows })
                     }
                 }
                 md.Block.Raw { text } => {
                     let t = slice_to_str(batch.text, text).trim()
                     if (!t.is_empty()) {
-                        blocks.push(MdBlock.Paragraph { text: t.clone(), links: [] })
+                        let spans: Vec<InlineSpan> = [InlineSpan { text: t.clone(), kind: InlineKind.Plain }]
+                        blocks.push(MdBlock.Paragraph { spans: move spans })
                     }
                 }
             }
@@ -178,45 +425,107 @@ pub fn parse_markdown_blocks(src: str) -> Vec<MdBlock> {
     blocks
 }
 
-pub struct NoteProperty {
-    key: str
-    value: str
+fn collect_links_and_tags_from_spans(spans: [InlineSpan], mut links: Vec<str>, mut tags: Vec<str>) {
+    for sp in spans {
+        match sp.kind {
+            InlineKind.WikiLink { target, .. } => {
+                if (!target.is_empty() && !links.contains(target)) {
+                    links.push(target.clone())
+                }
+            }
+            InlineKind.Tag { tag } => {
+                if (!tag.is_empty() && !tags.contains(tag)) {
+                    tags.push(tag.clone())
+                }
+            }
+            InlineKind.Plain => {}
+            InlineKind.Bold => {}
+            InlineKind.Italic => {}
+            InlineKind.Strike => {}
+            InlineKind.Code => {}
+            InlineKind.Link { .. } => {}
+        }
+    }
+}
+
+pub fn extract_wikilinks(src: str) -> Vec<str> {
+    let links: Vec<str> = []
+    let tags: Vec<str> = []
+    let blocks = parse_markdown_blocks(src)
+    for b in blocks {
+        match b {
+            MdBlock.Heading { spans, .. } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.Paragraph { spans } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.ListItem { spans, .. } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.Quote { spans, .. } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.Code { .. } => {}
+            MdBlock.Table { .. } => {}
+            MdBlock.Rule => {}
+        }
+    }
+    links
+}
+
+pub fn extract_tags(src: str) -> Vec<str> {
+    let links: Vec<str> = []
+    let tags: Vec<str> = []
+    let blocks = parse_markdown_blocks(src)
+    for b in blocks {
+        match b {
+            MdBlock.Heading { spans, .. } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.Paragraph { spans } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.ListItem { spans, .. } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.Quote { spans, .. } => collect_links_and_tags_from_spans(spans.view_of(), mut links, mut tags),
+            MdBlock.Code { .. } => {}
+            MdBlock.Table { .. } => {}
+            MdBlock.Rule => {}
+        }
+    }
+    tags
 }
 
 pub fn extract_properties(src: str) -> Vec<NoteProperty> {
-    let out: Vec<NoteProperty> = []
-    if (!src.starts_with("---\n") && !src.starts_with("---\r\n")) {
-        return out
-    }
-    let lines = src.lines()
-    let i: u64 = 1
-    while (i < lines.len()) {
-        let line = lines[i].trim()
-        if (line == "---") {
-            break
-        }
-        if (!line.is_empty()) {
-            let colon = line.find(":") catch { std.NotFound => std.u64.MAX }
-            if (colon < line.len()) {
-                let k = line[0..colon].trim()
-                let v = line[(colon + 1)..line.len()].trim()
-                if (!k.is_empty()) {
-                    out.push(NoteProperty { key: k.clone(), value: v.clone() })
-                }
-            }
-        }
-        i += 1
-    }
-    out
+    split_frontmatter(src).props
 }
 
 pub fn extract_headings(src: str) -> Vec<MdHeading> {
     let out: Vec<MdHeading> = []
     let blocks = parse_markdown_blocks(src)
     for b in blocks {
-        if b is MdBlock.Heading { level, text } {
-            out.push(MdHeading { level, text: text.clone() })
+        if b is MdBlock.Heading { level, plain, .. } {
+            out.push(MdHeading { level, text: plain.clone() })
         }
     }
     out
+}
+
+pub fn toggle_task_at_index(src: str, target_task_ix: u64) -> str {
+    let lines = src.lines()
+    let out = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let trimmed = line.trim()
+        let is_unchecked = trimmed.starts_with("- [ ] ") || trimmed.starts_with("* [ ] ")
+        let is_checked = trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") || trimmed.starts_with("* [x] ") || trimmed.starts_with("* [X] ")
+        if (is_unchecked || is_checked) {
+            if (seen == target_task_ix) {
+                let updated = if (is_unchecked) {
+                    line.replace("[ ] ", "[x] ")
+                } else {
+                    line.replace("[x] ", "[ ] ").replace("[X] ", "[ ] ")
+                }
+                out.push_str(updated)
+            } else {
+                out.push_str(line)
+            }
+            seen += 1
+        } else {
+            out.push_str(line)
+        }
+        if (i + 1 < lines.len()) {
+            out.push_byte('\n')
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => src.clone() }
 }

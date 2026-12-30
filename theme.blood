@@ -1,24 +1,120 @@
 namespace obsidian
 
-// odsidian.blood .theme-dark palette (red edition)
-pub fn bg_base_00() -> ui.Color { ui.Color.from_rgb(0x1C1C1C, 1.0) }
-pub fn bg_base_05() -> ui.Color { ui.Color.from_rgb(0x212121, 1.0) }
-pub fn bg_base_10() -> ui.Color { ui.Color.from_rgb(0x232323, 1.0) }
-pub fn bg_base_20() -> ui.Color { ui.Color.from_rgb(0x282828, 1.0) }
-pub fn bg_base_25() -> ui.Color { ui.Color.from_rgb(0x2E2E2E, 1.0) }
-pub fn bg_base_30() -> ui.Color { ui.Color.from_rgb(0x363636, 1.0) }
-pub fn border_30() -> ui.Color { ui.Color.from_rgb(0x333333, 1.0) }
-pub fn text_muted() -> ui.Color { ui.Color.from_rgb(0x999999, 1.0) }
-pub fn text_soft() -> ui.Color { ui.Color.from_rgb(0xB3B3B3, 1.0) }
-pub fn text_primary() -> ui.Color { ui.Color.from_rgb(0xDADADA, 1.0) }
+// Complete Obsidian 1.14.5 Dark & Light surface tokens + Red Gem accent
+pub struct Palette {
+    is_dark: bool
+    base_00: ui.Color
+    base_05: ui.Color
+    base_10: ui.Color
+    base_20: ui.Color
+    base_25: ui.Color
+    base_30: ui.Color
+    base_35: ui.Color
+    base_50: ui.Color
+    base_60: ui.Color
+    base_70: ui.Color
+    base_100: ui.Color
+    accent: ui.Color
+    accent_bright: ui.Color
+    accent_mid: ui.Color
+    accent_dark: ui.Color
+    accent_bg: ui.Color
+    hover_bg: ui.Color
+    green: ui.Color
+    yellow: ui.Color
+    cyan: ui.Color
+    orange: ui.Color
+    purple: ui.Color
+    modal_backdrop: ui.Color
+}
 
-// Red gem & accent tokens
-pub fn accent_red() -> ui.Color { ui.Color.from_rgb(0xFB464C, 1.0) }
-pub fn accent_red_bright() -> ui.Color { ui.Color.from_rgb(0xFF7075, 1.0) }
-pub fn accent_red_mid() -> ui.Color { ui.Color.from_rgb(0xD92B3A, 1.0) }
-pub fn accent_red_dark() -> ui.Color { ui.Color.from_rgb(0x8F1622, 1.0) }
-pub fn accent_red_bg() -> ui.Color { ui.Color.from_rgb(0x4A1D21, 1.0) }
-pub fn accent_green() -> ui.Color { ui.Color.from_rgb(0x44CF6E, 1.0) }
-pub fn accent_yellow() -> ui.Color { ui.Color.from_rgb(0xE0DE71, 1.0) }
-pub fn accent_cyan() -> ui.Color { ui.Color.from_rgb(0x53DFDD, 1.0) }
-pub fn modal_backdrop() -> ui.Color { ui.Color.from_rgb(0x000000, 0.55) }
+pub fn palette(dark: bool) -> Palette {
+    if (dark) {
+        Palette {
+            is_dark: true,
+            base_00: ui.Color.from_rgb(0x1C1C1C, 1.0),
+            base_05: ui.Color.from_rgb(0x212121, 1.0),
+            base_10: ui.Color.from_rgb(0x232323, 1.0),
+            base_20: ui.Color.from_rgb(0x282828, 1.0),
+            base_25: ui.Color.from_rgb(0x2E2E2E, 1.0),
+            base_30: ui.Color.from_rgb(0x333333, 1.0),
+            base_35: ui.Color.from_rgb(0x3F3F3F, 1.0),
+            base_50: ui.Color.from_rgb(0x666666, 1.0),
+            base_60: ui.Color.from_rgb(0x999999, 1.0),
+            base_70: ui.Color.from_rgb(0xB3B3B3, 1.0),
+            base_100: ui.Color.from_rgb(0xDADADA, 1.0),
+            accent: ui.Color.from_rgb(0xFB464C, 1.0),
+            accent_bright: ui.Color.from_rgb(0xFF7075, 1.0),
+            accent_mid: ui.Color.from_rgb(0xD92B3A, 1.0),
+            accent_dark: ui.Color.from_rgb(0x8F1622, 1.0),
+            accent_bg: ui.Color.from_rgb(0x4A1D21, 0.72),
+            hover_bg: ui.Color.from_rgb(0xFFFFFF, 0.065),
+            green: ui.Color.from_rgb(0x44CF6E, 1.0),
+            yellow: ui.Color.from_rgb(0xE0DE71, 1.0),
+            cyan: ui.Color.from_rgb(0x53DFDD, 1.0),
+            orange: ui.Color.from_rgb(0xE9973F, 1.0),
+            purple: ui.Color.from_rgb(0xA882FF, 1.0),
+            modal_backdrop: ui.Color.from_rgb(0x000000, 0.58),
+        }
+    } else {
+        Palette {
+            is_dark: false,
+            base_00: ui.Color.from_rgb(0xFFFFFF, 1.0),
+            base_05: ui.Color.from_rgb(0xFAFAFA, 1.0),
+            base_10: ui.Color.from_rgb(0xF6F6F6, 1.0),
+            base_20: ui.Color.from_rgb(0xF2F2F2, 1.0),
+            base_25: ui.Color.from_rgb(0xEAEAEA, 1.0),
+            base_30: ui.Color.from_rgb(0xE0E0E0, 1.0),
+            base_35: ui.Color.from_rgb(0xD4D4D4, 1.0),
+            base_50: ui.Color.from_rgb(0x9E9E9E, 1.0),
+            base_60: ui.Color.from_rgb(0x757575, 1.0),
+            base_70: ui.Color.from_rgb(0x5C5C5C, 1.0),
+            base_100: ui.Color.from_rgb(0x222222, 1.0),
+            accent: ui.Color.from_rgb(0xD92B3A, 1.0),
+            accent_bright: ui.Color.from_rgb(0xFB464C, 1.0),
+            accent_mid: ui.Color.from_rgb(0xB81D2B, 1.0),
+            accent_dark: ui.Color.from_rgb(0x7D0F2E, 1.0),
+            accent_bg: ui.Color.from_rgb(0xFB464C, 0.14),
+            hover_bg: ui.Color.from_rgb(0x000000, 0.055),
+            green: ui.Color.from_rgb(0x08B94E, 1.0),
+            yellow: ui.Color.from_rgb(0xB58900, 1.0),
+            cyan: ui.Color.from_rgb(0x009999, 1.0),
+            orange: ui.Color.from_rgb(0xEC7500, 1.0),
+            purple: ui.Color.from_rgb(0x7852EE, 1.0),
+            modal_backdrop: ui.Color.from_rgb(0x000000, 0.35),
+        }
+    }
+}
+
+pub fn syntax_tone_color(tone: syntax.Tone, dark: bool) -> ui.Color {
+    let p = palette(dark)
+    match tone {
+        syntax.Tone.Keyword => p.accent,
+        syntax.Tone.StringLit => p.green,
+        syntax.Tone.Comment => p.base_50,
+        syntax.Tone.Number => p.orange,
+        syntax.Tone.Type => p.yellow,
+        syntax.Tone.Function => p.cyan,
+        syntax.Tone.Property => p.purple,
+        syntax.Tone.Parameter => p.orange,
+        syntax.Tone.Variable => p.base_100,
+        syntax.Tone.Constant => p.orange,
+        syntax.Tone.Operator => p.base_70,
+        syntax.Tone.Punctuation => p.base_60,
+        syntax.Tone.Addition => p.green,
+        syntax.Tone.Deletion => p.accent,
+        syntax.Tone.Info => p.cyan,
+        syntax.Tone.Plain => p.base_100,
+        syntax.Tone.Space => p.base_100,
+    }
+}
+
+// Obsidian H1..H6 scale (ratio over 16pt base)
+pub fn heading_size_pt(level: u64, base_pt: f32) -> f32 {
+    if (level == 1) { base_pt * 1.618 }
+    else if (level == 2) { base_pt * 1.414 }
+    else if (level == 3) { base_pt * 1.26 }
+    else if (level == 4) { base_pt * 1.15 }
+    else if (level == 5) { base_pt * 1.06 }
+    else { base_pt }
+}

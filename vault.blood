@@ -1,5 +1,11 @@
 namespace obsidian
 
+pub struct NoteMeta {
+    name: str
+    folder: str
+    path: str
+}
+
 pub struct Note {
     name: str
     folder: str
@@ -11,14 +17,41 @@ pub struct Note {
     dirty: bool = false
 }
 
-pub fn note_from_content(name: str, folder: str, path: str, content: str, dirty: bool = false) -> Note {
+pub struct SearchHit {
+    note_ix: u64
+    line_num: u64
+    snippet: str
+}
+
+@derive(std.Json)
+pub struct PersistedConfig {
+    pub dark_theme: bool = true
+    pub auto_save: bool = true
+    pub show_inline_title: bool = true
+    pub show_properties: bool = true
+    pub font_size_pt: f32 = 15.0
+    pub left_w: f32 = 250.0
+    pub right_w: f32 = 260.0
+    pub active_note: str = "Welcome"
+    pub open_names: Vec<str> = []
+    pub bookmarks: Vec<str> = []
+}
+
+pub struct UpdateResult {
+    ok: bool
+    has_update: bool
+    latest_tag: str
+    summary: str
+}
+
+pub fn note_from_content(meta: NoteMeta, content: str, dirty: bool = false) -> Note {
     let links = extract_wikilinks(content)
     let tags = extract_tags(content)
     let headings = extract_headings(content)
     Note {
-        name: name.clone(),
-        folder: folder.clone(),
-        path: path.clone(),
+        name: meta.name.clone(),
+        folder: meta.folder.clone(),
+        path: meta.path.clone(),
         content: content.clone(),
         links: move links,
         tags: move tags,
@@ -53,6 +86,12 @@ pub fn sanitize_note_name(raw: str) -> str {
     if (trimmed.is_empty()) { "Untitled" } else { trimmed.clone() }
 }
 
+pub fn today_iso() -> str needs { std.sys.Clock } {
+    let ts = std.sys.Clock.wall()
+    let rfc = std.time.format_rfc3339(ts)
+    if (rfc.len() >= 10) { rfc[0..10].clone() } else { "2026-12-30" }
+}
+
 pub fn ensure_starter_vault(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if (!std.sys.Fs.exists(dir)?) {
         std.sys.Fs.make_dir_all(dir)?
@@ -66,14 +105,20 @@ pub fn ensure_starter_vault(dir: str) needs { std.sys.Fs } fails { std.sys.IoErr
         false
     }
     if (!has_md) {
-        let welcome = "# Welcome to odsidian.blood\n\nThis is a native desktop rebuild of **Obsidian** written 100% in [[Blood]].\n\n## Core Features\n- [x] Local-first Markdown vault in `$dir`\n- [x] Instant `[[wikilinks]]`, [[Backlinks]], and [[Graph View]]\n- [x] Edit, Split, Read, and Graph modes\n- [x] Quick Switcher (`Ctrl+O`), Command Palette (`Ctrl+P`), and Settings\n\n> Zero Electron, zero Chromium, native GPU rendering.\n\n#odsidian #blood #welcome\n"
-        let arch = "# Blood\n\nBuilt with `pkg/ui`, `pkg/ui.app`, `pkg/md`, and `std.sys.Fs` in Blood `0.0.28`.\n\n```blood\nprovide { ui.WindowHost } {\n    ui.app.run(\"odsidian.blood\", 1280.0, 820.0, move state, draw, on)\n}\n```\n\nSee [[Welcome]] and [[Backlinks]].\n\n#blood #architecture\n"
-        let backlinks_doc = "# Backlinks\n\nBacklinks automatically index every `[[wikilink]]` and unlinked mention across your vault.\n\nTry editing [[Welcome]] or opening [[Graph View]]!\n\n#odsidian #graph\n"
-        let graph_doc = "# Graph View\n\nSwitch to **Graph** in the top bar or press `Ctrl+G` to inspect note connections between [[Welcome]], [[Blood]], and [[Backlinks]].\n\n#graph #odsidian\n"
+        let welcome = "---\ntitle: Welcome to odsidian.blood\nstatus: active\ntags: [odsidian, blood]\n---\n\nThis is a native desktop rebuild of **Obsidian** written 100% in [[Blood]].\n\n## Core Features\n- [x] Real multiline UTF-8 editor with line gutter and `Ctrl+Z` undo\n- [x] Instant `[[wikilinks]]`, [[Backlinks]], and [[Graph View]]\n- [x] YAML frontmatter properties, tables, and syntax highlighting\n- [x] Quick Switcher (`Ctrl+O`), Command Palette (`Ctrl+P`), and Settings\n\n> Zero Electron, zero Chromium — pure Blood (`0.0.28`) D3D12 UI.\n\n| Feature | Package | Status |\n| --- | --- | --- |\n| Markdown + Inlines | `md` | Active |\n| Code Highlighting | `syntax` | Active |\n| Fuzzy Picker | `fuzzy` | Active |\n| Update Check | `http` + `semver` | Active |\n\n#odsidian #blood #welcome\n"
+        let arch = "# Blood Architecture\n\nBuilt with `pkg/ui`, `pkg/ui.app`, `pkg/md`, `pkg/syntax`, `pkg/fuzzy`, `pkg/regex`, `pkg/yaml`, `pkg/http`, and `pkg/semver`.\n\n```blood\npub fn main() -> u8 {\n    provide { http.Client.Host, ui.WindowHost } {\n        run_app()\n    }\n}\n```\n\n1. Open **Split** or **Edit** mode to write multiline Markdown\n2. Click any `[[wikilink]]` like [[Welcome]] or [[Backlinks]]\n3. Press `Ctrl+G` for the interactive [[Graph View]]\n\n#blood #architecture\n"
+        let backlinks_doc = "# Backlinks\n\nBacklinks automatically index every `[[wikilink]]` and unlinked mention across your vault.\n\nBackticks like `[[wikilink]]` stay literal code and never pollute your graph.\n\nTry editing [[Welcome]] or opening [[Graph View]]!\n\n#odsidian #graph\n"
+        let graph_doc = "# Graph View\n\nSwitch to **Graph** (`Ctrl+G`) to view force-relaxed connections between [[Welcome]], [[Blood Architecture]], and [[Backlinks]].\n\n#graph #odsidian\n"
         std.sys.write_text(std.path.join(dir, "Welcome.md"), welcome)?
-        std.sys.write_text(std.path.join(dir, "Blood.md"), arch)?
+        std.sys.write_text(std.path.join(dir, "Blood Architecture.md"), arch)?
         std.sys.write_text(std.path.join(dir, "Backlinks.md"), backlinks_doc)?
         std.sys.write_text(std.path.join(dir, "Graph View.md"), graph_doc)?
+    }
+    let tpl_dir = std.path.join(dir, "Templates")
+    if (!std.sys.Fs.exists(tpl_dir)?) {
+        std.sys.Fs.make_dir_all(tpl_dir)?
+        std.sys.write_text(std.path.join(tpl_dir, "Meeting Note.md"), "## Meeting: {{title}}\n- **Date:** {{date}}\n- **Attendees:** \n- **Action Items:**\n  - [ ] Follow up\n")?
+        std.sys.write_text(std.path.join(tpl_dir, "Daily Plan.md"), "## {{date}} Plan\n- [ ] Top priority\n- [ ] Notes & [[Welcome]] review\n")?
     }
 }
 
@@ -83,7 +128,7 @@ fn scan_dir_notes(root_dir: str, rel_folder: str, mut notes: Vec<Note>) needs { 
     let file_names: Vec<str> = []
     let sub_dirs: Vec<str> = []
     for e in entries {
-        if (!e.hidden) {
+        if (!e.hidden && !e.name.starts_with(".")) {
             if (e.kind == std.sys.FileKind.File && e.name.ends_with(".md")) {
                 file_names.push(e.name.clone())
             } else if (e.kind == std.sys.FileKind.Dir) {
@@ -100,7 +145,7 @@ fn scan_dir_notes(root_dir: str, rel_folder: str, mut notes: Vec<Note>) needs { 
             std.Malformed { .. } => "<!-- Invalid UTF-8 in note -->",
         }
         let title = strip_md_ext(fname)
-        notes.push(note_from_content(title, rel_folder, full, text, false))
+        notes.push(note_from_content(NoteMeta { name: title, folder: rel_folder.clone(), path: full }, text, false))
     }
     for sub in sub_dirs {
         let next_rel = if (rel_folder.is_empty()) { sub.clone() } else { "$rel_folder/$sub" }
@@ -119,25 +164,60 @@ pub fn save_note(note: Note) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text(note.path, note.content)?
 }
 
-pub fn create_note(dir: str, raw_title: str) -> Note needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn create_note_in(dir: str, rel_folder: str, raw_title: str, initial_body: str) -> Note needs { std.sys.Fs } fails { std.sys.IoError } {
     let title = sanitize_note_name(raw_title)
-    let fname = "$title.md"
-    let full = std.path.join(dir, fname)
-    let initial = "# $title\n\n"
+    let target_dir = if (rel_folder.is_empty()) { dir } else { std.path.join(dir, rel_folder) }
+    if (!std.sys.Fs.exists(target_dir)?) {
+        std.sys.Fs.make_dir_all(target_dir)?
+    }
+    let full = std.path.join(target_dir, "$title.md")
+    let fallback = if (initial_body.is_empty()) { "# $title\n\n" } else { initial_body }
     if (!std.sys.Fs.exists(full)?) {
-        std.sys.write_text(full, initial)?
+        std.sys.write_text(full, fallback)?
     }
     let text = std.sys.Fs.read_text(full) catch {
-        std.sys.IoError { .. } => initial.clone(),
-        std.Malformed { .. } => initial.clone(),
+        std.sys.IoError { .. } => fallback.clone(),
+        std.Malformed { .. } => fallback.clone(),
     }
-    note_from_content(title, "", full, text, false)
+    note_from_content(NoteMeta { name: title, folder: rel_folder.clone(), path: full }, text, false)
 }
 
-pub fn delete_note_file(note: Note) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn trash_note_file(vault_dir: str, note: Note) needs { std.sys.Fs } fails { std.sys.IoError } {
     if (std.sys.Fs.exists(note.path)?) {
+        let trash_dir = std.path.join(vault_dir, ".obsidian/trash")
+        if (!std.sys.Fs.exists(trash_dir)?) {
+            std.sys.Fs.make_dir_all(trash_dir)?
+        }
+        let dest = std.path.join(trash_dir, "${note.name}.md")
+        std.sys.write_text(dest, note.content)?
         std.sys.Fs.remove(note.path)?
     }
+}
+
+pub fn load_config(vault_dir: str) -> PersistedConfig needs { std.sys.Fs } {
+    let path = std.path.join(vault_dir, ".obsidian/odsidian.json")
+    if (!(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false })) {
+        return PersistedConfig {}
+    }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return PersistedConfig {},
+        std.Malformed { .. } => return PersistedConfig {},
+    }
+    std.json.decode<PersistedConfig>(raw) catch {
+        std.json.Bad { .. } => PersistedConfig {},
+    }
+}
+
+pub fn save_config(vault_dir: str, cfg: PersistedConfig) needs { std.sys.Fs } {
+    let cfg_dir = std.path.join(vault_dir, ".obsidian")
+    if (!(std.sys.Fs.exists(cfg_dir) catch { std.sys.IoError { .. } => false })) {
+        std.sys.Fs.make_dir_all(cfg_dir) catch { std.sys.IoError { .. } => return }
+    }
+    let path = std.path.join(cfg_dir, "odsidian.json")
+    let json_text = std.json.format_pretty(std.json.encode(cfg)) catch {
+        std.json.Bad { .. } => std.json.encode(cfg),
+    }
+    std.sys.write_text(path, json_text) catch { std.sys.IoError { .. } => () }
 }
 
 fn ascii_lower(s: str) -> str {
@@ -209,15 +289,62 @@ pub fn collect_all_tags(notes: [Note]) -> Vec<str> {
     out
 }
 
-pub fn filter_note_indices(notes: [Note], query: str) -> Vec<u64> {
-    let q = ascii_lower(query.trim())
+pub fn fuzzy_filter_note_indices(notes: [Note], query: str) -> Vec<u64> {
+    let q = query.trim()
     let out: Vec<u64> = []
+    if (q.is_empty()) {
+        for i in 0..notes.len() { out.push(i) }
+        return out
+    }
+    let m = fuzzy.Matcher.new(fuzzy.CaseMode.Smart)
+    let q_bytes = std.bytes.of_str(q)
+    let scored: Vec<(i64, u64)> = []
     for i in 0..notes.len() {
-        if (q.is_empty() || ascii_lower(notes[i].name).contains(q) || ascii_lower(notes[i].content).contains(q)) {
-            out.push(i)
+        let hay = std.bytes.of_str(notes[i].name)
+        if m.score_only(q_bytes.view_of(), hay.view_of()) is .Some(sc) {
+            scored.push((sc, i))
         }
     }
+    scored.sort_by() { a, b =>
+        if (a.0 > b.0) { Ordering.Less } else if (a.0 < b.0) { Ordering.Greater } else { Ordering.Equal }
+    }
+    for item in scored {
+        out.push(item.1)
+    }
     out
+}
+
+pub fn search_vault_hits(notes: [Note], query: str, use_regex: bool) -> Vec<SearchHit> {
+    let q = query.trim()
+    let hits: Vec<SearchHit> = []
+    if (q.is_empty()) { return hits }
+    let re_opt: Option<regex.Matcher> = if (use_regex) {
+        try {
+            .Some(regex.Matcher.compile(q, regex.CompileOptions {})?)
+        } catch {
+            regex.Refused { .. } => .None,
+        }
+    } else {
+        .None
+    }
+    let q_low = ascii_lower(q)
+    for i in 0..notes.len() {
+        let lines = notes[i].content.lines()
+        for ln in 0..lines.len() {
+            let line = lines[ln]
+            let matched = match re_opt {
+                .Some(re) => regex.is_match(re, line),
+                .None => if (use_regex) { false } else { ascii_lower(line).contains(q_low) || ascii_lower(notes[i].name).contains(q_low) && ln == 0 },
+            }
+            if (matched) {
+                let snip = line.trim()
+                let preview = if (snip.len() > 64) { "${snip[0..61]}..." } else { snip.clone() }
+                hits.push(SearchHit { note_ix: i, line_num: ln + 1, snippet: preview })
+                if (hits.len() >= 100) { return hits }
+            }
+        }
+    }
+    hits
 }
 
 pub fn count_words(src: str) -> u64 {
@@ -234,4 +361,60 @@ pub fn count_words(src: str) -> u64 {
         }
     }
     words
+}
+
+fn parse_tag_version(tag: str) -> Option<semver.Version> {
+    let clean = if (tag.starts_with("v")) { tag[1..tag.len()].clone() } else { tag.clone() }
+    try {
+        .Some(semver.Version.parse(clean)?)
+    } catch {
+        semver.Error { .. } => .None,
+    }
+}
+
+pub fn check_github_updates(current_ver: str) -> UpdateResult needs { http.Client } {
+    let url = "https://api.github.com/repos/aiengineer-highlights/odsidian.blood/releases/latest"
+    let resp = http.Client.get(url) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return UpdateResult {
+            ok: false,
+            has_update: false,
+            latest_tag: "",
+            summary: "Network error contacting github.com/aiengineer-highlights/odsidian.blood",
+        },
+    }
+    if (resp.status == 404) {
+        return UpdateResult {
+            ok: true,
+            has_update: false,
+            latest_tag: "v$current_ver",
+            summary: "Connected to GitHub (no published release tags yet; local v$current_ver)",
+        }
+    }
+    if (resp.status >= 400) {
+        return UpdateResult {
+            ok: false,
+            has_update: false,
+            latest_tag: "",
+            summary: "GitHub API returned HTTP ${resp.status}",
+        }
+    }
+    let tag = try {
+        let cur = std.json.Cursor.new(resp.body.view_of())
+        cur.field("tag_name")?.as_str()?
+    } catch {
+        std.json.Bad { .. } => return UpdateResult {
+            ok: false,
+            has_update: false,
+            latest_tag: "",
+            summary: "Unexpected GitHub JSON payload (HTTP ${resp.status})",
+        },
+    }
+    if (parse_tag_version(current_ver) is .Some(cur_v) && parse_tag_version(tag) is .Some(lat_v)) {
+        let cmp = semver.Version.cmp_precedence(lat_v, cur_v)
+        let newer = cmp == Ordering.Greater
+        let msg = if (newer) { "Update available: $tag (current v$current_ver)" } else { "Up to date: $tag (current v$current_ver)" }
+        UpdateResult { ok: true, has_update: newer, latest_tag: tag, summary: msg }
+    } else {
+        UpdateResult { ok: true, has_update: false, latest_tag: tag.clone(), summary: "Latest tag: $tag (local v$current_ver)" }
+    }
 }
