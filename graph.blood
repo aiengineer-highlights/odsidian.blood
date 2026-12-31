@@ -315,6 +315,7 @@ fn draw_circle_tris(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, fill: ui.Col
     }
 }
 
+@derive(Copy)
 pub struct GraphRenderOpts {
     local_only: bool = false
     hide_orphans: bool = false

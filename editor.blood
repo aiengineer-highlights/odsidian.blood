@@ -262,6 +262,7 @@ pub fn draw_multiline_editor(ed: EditorDoc, p: Palette, font_size: f32, mut v: u
 
     let wrap_st = v.style(ui.Style {
         bg: .Some(p.base_00),
+        clip_children: true,
         pad: ui.Insets { left: 0.0, top: 8.0, right: 8.0, bottom: 8.0 },
     })
     let active_row_st = v.style(ui.Style {

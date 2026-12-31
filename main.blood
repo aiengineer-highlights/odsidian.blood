@@ -111,10 +111,10 @@ pub struct AppState {
     show_inline_title: bool = true
     show_properties: bool = true
     font_size_pt: f32 = 15.0
-    left_w: f32 = 250.0
-    right_w: f32 = 260.0
-    drag_start_left: f32 = 250.0
-    drag_start_right: f32 = 260.0
+    left_w: f32 = 205.0
+    right_w: f32 = 215.0
+    drag_start_left: f32 = 205.0
+    drag_start_right: f32 = 215.0
     graph_zoom: f32 = 1.0
     graph_local: bool = false
     graph_orphans: bool = false
@@ -209,7 +209,9 @@ fn draw_ribbon(s: AppState, p: Palette, mut v: ui.View<Msg>) {
         pad: ui.Insets { left: 4.0, top: 8.0, right: 4.0, bottom: 8.0 },
     })
     let icon_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_70),
         radius: 6.0,
         pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
@@ -218,6 +220,7 @@ fn draw_ribbon(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let icon_active = v.style(ui.Style {
         bg: .Some(p.accent_bg),
         hover_bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 6.0,
         pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
@@ -249,25 +252,30 @@ fn draw_ribbon(s: AppState, p: Palette, mut v: ui.View<Msg>) {
 fn draw_sidebar_left(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style {
         bg: .Some(p.base_20),
+        clip_children: true,
         pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 },
     })
     let tab_active = v.style(ui.Style {
         bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 5.0,
-        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
+        pad: ui.Insets { left: 7.0, top: 4.0, right: 7.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
     })
     let tab_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_60),
         radius: 5.0,
-        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
+        pad: ui.Insets { left: 7.0, top: 4.0, right: 7.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.5 },
     })
     let btn_st = v.style(ui.Style {
         bg: .Some(p.base_25),
         hover_bg: .Some(p.base_30),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_100),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
@@ -276,20 +284,25 @@ fn draw_sidebar_left(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let active_st = v.style(ui.Style {
         bg: .Some(p.accent_bg),
         hover_bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
         font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD },
     })
     let item_st = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_70),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
         font: ui.Font { size_pt: 12.5 },
     })
     let folder_st = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_60),
         radius: 5.0,
         pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 4.0 },
@@ -438,71 +451,109 @@ fn draw_sidebar_left(s: AppState, p: Palette, mut v: ui.View<Msg>) {
 fn draw_topbar(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bar_st = v.style(ui.Style {
         bg: .Some(p.base_20),
-        pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 },
+        clip_children: true,
+        pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 0.0 },
+    })
+    let tabs_row_st = v.style(ui.Style { clip_children: true })
+    let tab_wrap_act = v.style(ui.Style {
+        bg: .Some(p.base_00),
+        border: .Some(ui.Color.clear()),
+        clip_children: true,
+        radii: .Some(ui.CornerRadii { tl: 7.0, tr: 7.0, br: 0.0, bl: 0.0 }),
+        pad: ui.Insets { left: 4.0, top: 2.0, right: 4.0, bottom: 2.0 },
+    })
+    let tab_wrap_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        border: .Some(ui.Color.clear()),
+        clip_children: true,
+        radii: .Some(ui.CornerRadii { tl: 7.0, tr: 7.0, br: 0.0, bl: 0.0 }),
+        pad: ui.Insets { left: 4.0, top: 2.0, right: 4.0, bottom: 2.0 },
     })
     let tab_active = v.style(ui.Style {
         bg: .Some(p.base_00),
+        hover_bg: .Some(p.base_10),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_100),
-        radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 }),
-        pad: ui.Insets { left: 10.0, top: 6.0, right: 6.0, bottom: 6.0 },
-        font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD },
+        radius: 5.0,
+        pad: ui.Insets { left: 6.0, top: 3.0, right: 4.0, bottom: 3.0 },
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
     })
     let tab_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_60),
-        radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 }),
-        pad: ui.Insets { left: 10.0, top: 6.0, right: 6.0, bottom: 6.0 },
-        font: ui.Font { size_pt: 12.5 },
+        radius: 5.0,
+        pad: ui.Insets { left: 6.0, top: 3.0, right: 4.0, bottom: 3.0 },
+        font: ui.Font { size_pt: 12.0 },
     })
-    let close_st = v.style(ui.Style {
+    let close_act_st = v.style(ui.Style {
+        bg: .Some(p.base_00),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_60),
         radius: 4.0,
-        pad: ui.Insets { left: 4.0, top: 2.0, right: 4.0, bottom: 2.0 },
-        font: ui.Font { size_pt: 11.5 },
+        pad: ui.Insets { left: 4.0, top: 1.0, right: 4.0, bottom: 1.0 },
+        font: ui.Font { size_pt: 11.0 },
+    })
+    let close_idle_st = v.style(ui.Style {
+        bg: .Some(p.base_20),
+        hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
+        color: .Some(p.base_60),
+        radius: 4.0,
+        pad: ui.Insets { left: 4.0, top: 1.0, right: 4.0, bottom: 1.0 },
+        font: ui.Font { size_pt: 11.0 },
     })
     let pill_active = v.style(ui.Style {
         bg: .Some(p.accent_bg),
+        hover_bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 5.0,
-        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
-        font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
+        pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 3.0 },
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
     })
     let pill_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_70),
         radius: 5.0,
-        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
-        font: ui.Font { size_pt: 12.0 },
+        pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 3.0 },
+        font: ui.Font { size_pt: 11.5 },
     })
     let cur_dirty = if (s.active_ix < s.notes.len()) { s.notes[s.active_ix].dirty } else { false }
     let save_st = v.style(ui.Style {
         bg: .Some(if (cur_dirty) { p.accent_bg } else { p.base_25 }),
         hover_bg: .Some(p.base_30),
+        border: .Some(ui.Color.clear()),
         color: .Some(if (cur_dirty) { p.accent } else { p.base_70 }),
         radius: 5.0,
-        pad: ui.Insets { left: 9.0, top: 4.0, right: 9.0, bottom: 4.0 },
-        font: ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD },
+        pad: ui.Insets { left: 7.0, top: 3.0, right: 7.0, bottom: 3.0 },
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
     })
     let div_st = v.style(ui.Style { bg: .Some(p.base_30) })
 
     v.col("topbar-wrap", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-        v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 6.0, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
-            v.row("tabs-row", ui.Box { w: .Fill, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+        v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 4.0, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+            v.row("tabs-row", ui.Box { w: .Fill, h: .Hug, gap: 3.0, align: .Center, style: tabs_row_st }) { mut v =>
                 v.button_styled("tog-left", if (s.show_left) { "◧" } else { "□" }, pill_idle, Msg.ToggleLeftSidebar)
                 for tab_ix in s.open_tabs {
                     if (tab_ix < s.notes.len()) {
                         let is_cur = tab_ix == s.active_ix
+                        let wrap_st = if (is_cur) { tab_wrap_act } else { tab_wrap_idle }
                         let tst = if (is_cur) { tab_active } else { tab_idle }
+                        let cst = if (is_cur) { close_act_st } else { close_idle_st }
                         let label = if (s.notes[tab_ix].dirty) { "● ${s.notes[tab_ix].name}" } else { s.notes[tab_ix].name }
-                        v.row("tab-$tab_ix", ui.Box { w: .Hug, h: .Hug, max_w: 220.0, gap: 2.0, align: .Center, style: tst }) { mut v =>
+                        v.row("tab-$tab_ix", ui.Box { w: .Hug, h: .Hug, max_w: 150.0, gap: 2.0, align: .Center, style: wrap_st }) { mut v =>
                             v.button_styled("tab-sel-$tab_ix", label, tst, Msg.SelectNote { ix: tab_ix })
-                            v.button_styled("tab-cls-$tab_ix", "×", close_st, Msg.CloseTab { ix: tab_ix })
+                            v.button_styled("tab-cls-$tab_ix", "×", cst, Msg.CloseTab { ix: tab_ix })
                         }
                     }
                 }
             }
-            v.row("actions-row", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center, pad: ui.Insets { bottom: 5.0 } }) { mut v =>
+            v.row("actions-row", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, pad: ui.Insets { bottom: 3.0 } }) { mut v =>
                 v.button_styled("bmk-tog", if (active_is_bookmarked(s)) { "★" } else { "☆" }, if (active_is_bookmarked(s)) { pill_active } else { pill_idle }, Msg.ToggleBookmark)
                 v.button_styled("mode-edit", "Edit", if (s.mode == .Edit) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Edit })
                 v.button_styled("mode-split", "Split", if (s.mode == .Split) { pill_active } else { pill_idle }, Msg.SetMode { mode: .Split })
@@ -540,47 +591,91 @@ fn draw_inline_runs(key_prefix: str, spans: [InlineSpan], p: Palette, sz: f32, m
         pad: ui.Insets { left: 5.0, top: 1.0, right: 5.0, bottom: 1.0 },
         font: ui.Font { size_pt: sz - 1.5, face: ui.FACE_MONO },
     })
-    let link_st = v.style(ui.Style {
-        hover_bg: .Some(p.accent_bg),
+    let link_chip_st = v.style(ui.Style {
+        bg: .Some(p.accent_bg),
+        hover_bg: .Some(p.base_25),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
-        radius: 4.0,
-        pad: ui.Insets { left: 3.0, top: 1.0, right: 3.0, bottom: 1.0 },
-        font: ui.Font { size_pt: sz, face: ui.FACE_SEMIBOLD },
+        radius: 6.0,
+        pad: ui.Insets { left: 7.0, top: 2.0, right: 7.0, bottom: 2.0 },
+        font: ui.Font { size_pt: sz - 2.0, face: ui.FACE_SEMIBOLD },
     })
     let tag_pill = v.style(ui.Style {
         bg: .Some(p.accent_bg),
+        hover_bg: .Some(p.base_25),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 10.0,
-        pad: ui.Insets { left: 7.0, top: 1.0, right: 7.0, bottom: 1.0 },
+        pad: ui.Insets { left: 7.0, top: 2.0, right: 7.0, bottom: 2.0 },
         font: ui.Font { size_pt: sz - 2.0, face: ui.FACE_SEMIBOLD },
     })
 
     if (spans.len() == 1) {
         let sp = spans[0]
         match sp.kind {
-            InlineKind.Plain => { v.text("$key_prefix-0", sp.text, plain_st); return }
-            InlineKind.Bold => { v.text("$key_prefix-0", sp.text, bold_st); return }
-            InlineKind.Italic => { v.text("$key_prefix-0", sp.text, italic_st); return }
-            InlineKind.Strike => { v.text("$key_prefix-0", sp.text, strike_st); return }
-            _ => {}
+            InlineKind.Plain => { v.text_box("$key_prefix-0", sp.text, .Fill, .Hug, plain_st); return }
+            InlineKind.Bold => { v.text_box("$key_prefix-0", sp.text, .Fill, .Hug, bold_st); return }
+            InlineKind.Italic => { v.text_box("$key_prefix-0", sp.text, .Fill, .Hug, italic_st); return }
+            InlineKind.Strike => { v.text_box("$key_prefix-0", sp.text, .Fill, .Hug, strike_st); return }
+            InlineKind.Code => { v.text_box("$key_prefix-0", sp.text, .Fill, .Hug, code_pill); return }
+            InlineKind.WikiLink { target, display } => {
+                v.row(key_prefix, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.button_styled("$key_prefix-0", "↗ $display", link_chip_st, Msg.OpenOrCreateLink { target: target.clone() })
+                }
+                return
+            }
+            InlineKind.Tag { tag } => {
+                v.row(key_prefix, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.button_styled("$key_prefix-0", tag.clone(), tag_pill, Msg.SetSearch { query: tag.clone() })
+                }
+                return
+            }
+            InlineKind.Link { dest: _ } => { v.text_box("$key_prefix-0", sp.text, .Fill, .Hug, plain_st); return }
         }
     }
 
-    v.row(key_prefix, ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
-        for j in 0..spans.len() {
-            let sp = spans[j]
-            match sp.kind {
-                InlineKind.Plain => v.text("$key_prefix-$j", sp.text, plain_st),
-                InlineKind.Bold => v.text("$key_prefix-$j", sp.text, bold_st),
-                InlineKind.Italic => v.text("$key_prefix-$j", sp.text, italic_st),
-                InlineKind.Strike => v.text("$key_prefix-$j", sp.text, strike_st),
-                InlineKind.Code => v.text("$key_prefix-$j", sp.text, code_pill),
-                InlineKind.WikiLink { target, display } => {
-                    v.button_styled("$key_prefix-$j", display, link_st, Msg.OpenOrCreateLink { target: target.clone() })
+    let prose = ""
+    let wiki_targets: Vec<str> = []
+    let wiki_labels: Vec<str> = []
+    let tag_chips: Vec<str> = []
+    for sp in spans {
+        match sp.kind {
+            InlineKind.Code => {
+                prose.push("`")
+                prose.push(sp.text)
+                prose.push("`")
+            }
+            InlineKind.WikiLink { target, display } => {
+                prose.push("[[")
+                prose.push(display)
+                prose.push("]]")
+                wiki_targets.push(target.clone())
+                wiki_labels.push(display.clone())
+            }
+            InlineKind.Tag { tag } => {
+                prose.push(tag)
+                tag_chips.push(tag.clone())
+            }
+            _ => prose.push(sp.text),
+        }
+    }
+
+    v.col(key_prefix, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        if (!prose.is_empty()) {
+            v.text_box("$key_prefix-txt", prose, .Fill, .Hug, plain_st)
+        }
+        if (!wiki_targets.is_empty() || !tag_chips.is_empty()) {
+            v.row("$key_prefix-chips", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                for wi in 0..wiki_targets.len() {
+                    if (wi < 4) {
+                        v.button_styled("$key_prefix-wl-$wi", "↗ ${wiki_labels[wi]}", link_chip_st, Msg.OpenOrCreateLink { target: wiki_targets[wi].clone() })
+                    }
                 }
-                InlineKind.Link { dest: _ } => v.text("$key_prefix-$j", sp.text, link_st),
-                InlineKind.Tag { tag } => {
-                    v.button_styled("$key_prefix-$j", tag.clone(), tag_pill, Msg.SetSearch { query: tag.clone() })
+                for ti in 0..tag_chips.len() {
+                    if (ti < 4) {
+                        let tg = tag_chips[ti].clone()
+                        v.button_styled("$key_prefix-tg-$ti", tg.clone(), tag_pill, Msg.SetSearch { query: tg })
+                    }
                 }
             }
         }
@@ -590,7 +685,8 @@ fn draw_inline_runs(key_prefix: str, spans: [InlineSpan], p: Palette, sz: f32, m
 fn draw_preview_pane(note: Note, s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let pane_st = v.style(ui.Style {
         bg: .Some(p.base_00),
-        pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 28.0 },
+        clip_children: true,
+        pad: ui.Insets { left: 18.0, top: 14.0, right: 18.0, bottom: 24.0 },
     })
     let title_st = v.style(ui.Style {
         color: .Some(p.base_100),
@@ -613,7 +709,9 @@ fn draw_preview_pane(note: Note, s: AppState, p: Palette, mut v: ui.View<Msg>) {
         font: ui.Font { size_pt: 11.0, face: ui.FACE_MONO },
     })
     let copy_btn_st = v.style(ui.Style {
+        bg: .Some(p.base_10),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_60),
         radius: 4.0,
         pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0 },
@@ -655,12 +753,14 @@ fn draw_preview_pane(note: Note, s: AppState, p: Palette, mut v: ui.View<Msg>) {
     })
     let chk_on = v.style(ui.Style {
         bg: .Some(p.accent),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_00),
         radius: 4.0,
         pad: ui.Insets { left: 4.0, top: 1.0, right: 4.0, bottom: 1.0 },
         font: ui.Font { size_pt: 11.0, face: ui.FACE_BOLD },
     })
     let chk_off = v.style(ui.Style {
+        bg: .Some(p.base_00),
         border_w: 1.5,
         border: .Some(p.base_50),
         color: .Some(p.base_60),
@@ -707,14 +807,14 @@ fn draw_preview_pane(note: Note, s: AppState, p: Palette, mut v: ui.View<Msg>) {
                             color: .Some(p.base_100),
                             font: ui.Font { size_pt: heading_size_pt(level, s.font_size_pt), face: ui.FACE_BOLD },
                         })
-                        v.text("h-$i", plain, h_st)
+                        v.text_box("h-$i", plain, .Fill, .Hug, h_st)
                     }
                     MdBlock.Paragraph { spans } => {
                         draw_inline_runs("p-$i", spans.view_of(), p, s.font_size_pt, mut v)
                     }
                     MdBlock.ListItem { ordered, index, depth, checked, task_ix, spans } => {
                         let indent = (depth.to_f32()) * 18.0
-                        v.row("li-$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: indent } }) { mut v =>
+                        v.row("li-$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Start, pad: ui.Insets { left: indent } }) { mut v =>
                             match checked {
                                 .Some(done) => {
                                     v.button_styled("chk-$i", if (done) { "✓" } else { " " }, if (done) { chk_on } else { chk_off }, Msg.ToggleTask { task_ix })
@@ -789,6 +889,7 @@ fn draw_preview_pane(note: Note, s: AppState, p: Palette, mut v: ui.View<Msg>) {
 fn draw_graph_pane(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style {
         bg: .Some(p.base_00),
+        clip_children: true,
         pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 },
     })
     let hdr_st = v.style(ui.Style {
@@ -798,6 +899,7 @@ fn draw_graph_pane(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let ctrl_idle = v.style(ui.Style {
         bg: .Some(p.base_20),
         hover_bg: .Some(p.base_25),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_70),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
@@ -805,13 +907,14 @@ fn draw_graph_pane(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     })
     let ctrl_active = v.style(ui.Style {
         bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.5, face: ui.FACE_SEMIBOLD },
     })
-    let cw: f32 = 760.0
-    let ch: f32 = 520.0
+    let cw: f32 = 540.0
+    let ch: f32 = 340.0
     let notes_snap = s.notes.view_of().to_vec()
     let positions = compute_graph_positions(notes_snap.view_of(), cw, ch, s.graph_zoom, 0.0, 0.0)
     let active = s.active_ix
@@ -875,20 +978,24 @@ fn draw_graph_pane(s: AppState, p: Palette, mut v: ui.View<Msg>) {
 fn draw_sidebar_right(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style {
         bg: .Some(p.base_20),
+        clip_children: true,
         pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 },
     })
     let tab_active = v.style(ui.Style {
         bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 5.0,
-        pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 4.0 },
+        pad: ui.Insets { left: 5.0, top: 4.0, right: 5.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.0, face: ui.FACE_SEMIBOLD },
     })
     let tab_idle = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_60),
         radius: 5.0,
-        pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 4.0 },
+        pad: ui.Insets { left: 5.0, top: 4.0, right: 5.0, bottom: 4.0 },
         font: ui.Font { size_pt: 11.0 },
     })
     let sec_st = v.style(ui.Style {
@@ -898,6 +1005,7 @@ fn draw_sidebar_right(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let item_st = v.style(ui.Style {
         bg: .Some(p.base_10),
         hover_bg: .Some(p.base_25),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 5.0,
         pad: ui.Insets { left: 8.0, top: 5.0, right: 8.0, bottom: 5.0 },
@@ -908,7 +1016,9 @@ fn draw_sidebar_right(s: AppState, p: Palette, mut v: ui.View<Msg>) {
         font: ui.Font { size_pt: 12.0 },
     })
     let toc_btn = v.style(ui.Style {
+        bg: .Some(p.base_20),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_70),
         radius: 4.0,
         pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 3.0 },
@@ -1038,6 +1148,7 @@ fn draw_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let row_btn = v.style(ui.Style {
         bg: .Some(p.base_20),
         hover_bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_100),
         radius: 6.0,
         pad: ui.Insets { left: 10.0, top: 7.0, right: 10.0, bottom: 7.0 },
@@ -1045,13 +1156,16 @@ fn draw_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     })
     let nav_active = v.style(ui.Style {
         bg: .Some(p.accent_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.accent),
         radius: 6.0,
         pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 },
         font: ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD },
     })
     let nav_idle = v.style(ui.Style {
+        bg: .Some(p.base_10),
         hover_bg: .Some(p.hover_bg),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_70),
         radius: 6.0,
         pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 },
@@ -1060,6 +1174,7 @@ fn draw_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let danger_btn = v.style(ui.Style {
         bg: .Some(p.accent),
         hover_bg: .Some(p.accent_mid),
+        border: .Some(ui.Color.clear()),
         color: .Some(p.base_00),
         radius: 6.0,
         pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 7.0 },
@@ -1073,6 +1188,7 @@ fn draw_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     v.col("modal-backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, style: backdrop_st }) { mut v =>
         let card_w: f32 = if (s.modal == .Settings) { 740.0 } else { 580.0 }
         v.col("modal-card", ui.Box { w: .Fill, h: .Hug, max_w: card_w, max_h: 540.0, gap: 10.0, style: card_st }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.CloseModal)
             match s.modal {
                 ModalKind.QuickSwitcher => {
                     v.row("qs-hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -1200,12 +1316,14 @@ fn draw_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
     let p = palette(s.dark_theme)
-    let root_st = v.style(ui.Style { bg: .Some(p.base_00) })
+    let root_st = v.style(ui.Style { bg: .Some(p.base_00), clip_children: true })
+    let clip_st = v.style(ui.Style { clip_children: true })
     let pane_div = v.style(ui.Style { bg: .Some(p.base_30) })
+    let sb_wrap_st = v.style(ui.Style { bg: .Some(p.base_10), clip_children: true })
     let status_pill_st = v.style(ui.Style {
         bg: .Some(p.base_20),
         radii: .Some(ui.CornerRadii { tl: 8.0, tr: 0.0, br: 0.0, bl: 0.0 }),
-        pad: ui.Insets { left: 10.0, top: 4.0, right: 12.0, bottom: 4.0 },
+        pad: ui.Insets { left: 10.0, top: 3.0, right: 12.0, bottom: 3.0 },
     })
     let status_txt_st = v.style(ui.Style {
         color: .Some(p.base_60),
@@ -1214,21 +1332,25 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
 
     v.stack("zroot", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
         v.key(.Escape, ui.Mods {}, Msg.CloseModal)
+        v.key(.Char { ch: 115u32 }, ui.Mods { ctrl: true }, Msg.SaveActive)
         v.key(.Char { ch: 115u32 }, ui.Mods { cmd: true }, Msg.SaveActive)
+        v.key(.Char { ch: 111u32 }, ui.Mods { ctrl: true }, Msg.OpenModal { modal: .QuickSwitcher })
         v.key(.Char { ch: 111u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .QuickSwitcher })
+        v.key(.Char { ch: 112u32 }, ui.Mods { ctrl: true }, Msg.OpenModal { modal: .CommandPalette })
         v.key(.Char { ch: 112u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(.Char { ch: 103u32 }, ui.Mods { ctrl: true }, Msg.SetMode { mode: .Graph })
         v.key(.Char { ch: 103u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Graph })
 
-        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.row("shell-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: clip_st }) { mut v =>
+            v.row("shell-row", ui.Box { w: .Fill, h: .Fill, style: clip_st }) { mut v =>
                 draw_ribbon(s, p, mut v)
                 if (s.show_left) {
                     draw_sidebar_left(s, p, mut v)
                 }
-                v.col("main-col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("main-col", ui.Box { w: .Fill, h: .Fill, style: clip_st }) { mut v =>
                     draw_topbar(s, p, mut v)
-                    v.row("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        v.row("center-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.row("workspace", ui.Box { w: .Fill, h: .Fill, style: clip_st }) { mut v =>
+                        v.row("center-pane", ui.Box { w: .Fill, h: .Fill, style: clip_st }) { mut v =>
                             if (s.mode == .Graph) {
                                 draw_graph_pane(s, p, mut v)
                             } else if (s.active_ix < s.notes.len()) {
@@ -1250,10 +1372,11 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            v.rect("sb-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: pane_div })
             let words = if (s.active_ix < s.notes.len()) { count_words(s.notes[s.active_ix].content) } else { 0 }
             let chars = if (s.active_ix < s.notes.len()) { s.notes[s.active_ix].content.len() } else { 0 }
             let bl_cnt = if (s.active_ix < s.notes.len()) { backlinks_for(s.notes.view_of(), s.notes[s.active_ix].name).len() } else { 0 }
-            v.row("statusbar-wrap", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .End }) { mut v =>
+            v.row("statusbar-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, justify: .SpaceBetween, align: .Center, style: sb_wrap_st }) { mut v =>
                 v.text("st-left", "  ${s.status_msg}", status_txt_st)
                 v.row("statusbar", ui.Box { w: .Hug, h: .Hug, style: status_pill_st }) { mut v =>
                     v.text("st-right", "${bl_cnt} backlinks  •  ${words} words  •  ${chars} chars", status_txt_st)
@@ -1310,7 +1433,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs
                 s.status_msg = "Followed [[$target]]"
             } else {
                 let clean = sanitize_note_name(target)
-                let created = create_note_in(s.vault_dir, "", clean, "") catch {
+                let created = create_note_in(NewNoteTarget { dir: s.vault_dir.clone(), rel_folder: "", title: clean.clone() }, "") catch {
                     std.sys.IoError { .. } => {
                         s.status_msg = "Failed creating $clean"
                         return
@@ -1332,7 +1455,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs
         Msg.SetNewTitle { title } => { s.new_note_title = title }
         Msg.CreateNote => {
             let title = sanitize_note_name(s.new_note_title)
-            let created = create_note_in(s.vault_dir, "", title, "") catch {
+            let created = create_note_in(NewNoteTarget { dir: s.vault_dir.clone(), rel_folder: "", title: title.clone() }, "") catch {
                 std.sys.IoError { .. } => {
                     s.status_msg = "Create note failed"
                     return
@@ -1471,7 +1594,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs
                 open_tab_for(mut s, ix)
             } else {
                 let body = "---\ndate: $daily_name\ntags: [daily]\n---\n# $daily_name\n\n- [ ] Top priorities\n- [ ] Notes\n"
-                let created = create_note_in(s.vault_dir, "", daily_name, body) catch {
+                let created = create_note_in(NewNoteTarget { dir: s.vault_dir.clone(), rel_folder: "", title: daily_name.clone() }, body) catch {
                     std.sys.IoError { .. } => {
                         s.status_msg = "Failed creating daily note"
                         return
@@ -1566,10 +1689,12 @@ fn init_app_state(vault_dir: str) -> AppState needs { std.sys.Fs } {
             if (!open_tabs.contains(ix)) { open_tabs.push(ix) }
         }
     }
-    if (open_tabs.is_empty() && !notes.is_empty()) {
-        open_tabs.push(0)
-    }
     let active_ix = find_note_index(notes.view_of(), cfg.active_note) ?? (if (!open_tabs.is_empty()) { open_tabs[0] } else { 0 })
+    if (open_tabs.is_empty() && active_ix < notes.len()) {
+        open_tabs.push(active_ix)
+    } else if (active_ix < notes.len() && !open_tabs.contains(active_ix)) {
+        open_tabs.push(active_ix)
+    }
     let init_text = if (active_ix < notes.len()) { notes[active_ix].content } else { "" }
     AppState {
         vault_dir: vault_dir.clone(),
@@ -1601,7 +1726,7 @@ pub fn main() -> u8 {
             { s, mut sh =>
                 sh.window_with(ui.app.MAIN, "odsidian.blood", ui.app.WindowSpec {
                     kind: ui.app.WindowKind.Standard {
-                        initial_size: ui.Size { w: 1360.0, h: 860.0 },
+                        initial_size: ui.Size { w: 1060.0, h: 630.0 },
                         min: .Some(ui.Size { w: 720.0, h: 480.0 }),
                         toolbar: .None,
                         close: .Close,
@@ -1622,7 +1747,9 @@ pub fn main() -> u8 {
                 state.pending_copy = .None
             }
             if (state.needs_config_save) {
-                save_config(state.vault_dir, to_persisted_config(state))
+                save_config(state.vault_dir, to_persisted_config(state)) catch {
+                    std.sys.IoError { .. } => state.status_msg = "Config save failed",
+                }
                 state.needs_config_save = false
             }
         }

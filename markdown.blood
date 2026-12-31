@@ -261,11 +261,11 @@ fn parse_inline_spans(mut sc: md.Inlines, raw_bytes: [u8]) -> Vec<InlineSpan> {
 }
 
 fn spans_plain_text(spans: [InlineSpan]) -> str {
-    let out = std.bytes.Bytes.new()
+    let out = ""
     for sp in spans {
-        out.push_str(sp.text)
+        out.push(sp.text)
     }
-    out.to_str() catch { std.Malformed { .. } => "" }
+    out
 }
 
 fn lex_code_lines(info: str, raw: str) -> Vec<Vec<SyntaxToken>> {
